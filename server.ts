@@ -61,21 +61,22 @@ async function startServer() {
       const safeCount = Math.min(Math.max(Number(count) || 1, 1), 6);
       const ai = getGeminiClient();
 
-      const prompt = `You are a senior university professor in the Department of Information Technology at Hindustan College.
+      const prompt = `You are a senior university professor at Hindustan College.
 Generate ${safeCount} high-quality, original academic exam question(s) with complete model answers and marking schemes.
+If the subject is Tamil or Hindi, write the questionText, options, and modelAnswer in that exact script using clean Unicode. If Mathematics, use standard Unicode mathematical symbols (∫, ∑, λ, ∈, etc.).
 
 Course Context:
 - Subject: ${subjectCode} - ${subjectName} (${programme || 'UG'}, Semester ${semester || 3})
 - Unit ${unitNo || 1}: ${unitTitle}
 - Topics covered: ${topics || unitTitle}
-- Course Outcome: ${coCode || 'CO1'} (${coDescription || 'Apply core IT concepts'})
+- Course Outcome: ${coCode || 'CO1'} (${coDescription || 'Apply core concepts'})
 - Question Type: ${questionType}
 - Marks per Question: ${marks}
 - Difficulty Level: ${difficulty || 'Medium'}
 - Target Bloom's Taxonomy Level: ${bloomLevel || 'Understand'}
 
 Requirements:
-1. Ensure questions align strictly with university IT curriculum rigor and Bloom's level "${bloomLevel || 'Understand'}".
+1. Ensure questions align strictly with university curriculum rigor and Bloom's level "${bloomLevel || 'Understand'}".
 2. If Question Type is MCQ, provide exactly 4 options in mcqOptions and set correctOption to the exact matching option text. Otherwise leave mcqOptions empty [].
 3. Provide a clear, thorough modelAnswer suitable for an examiner's answer key.
 4. Provide markSplit as key evaluation points whose marks sum to exactly ${marks}.
@@ -131,7 +132,7 @@ Requirements:
     }
   });
 
-  // 2. AI Auto-Tagger (Bloom's Level, Difficulty, CO Mapping, Duplicate Check & Model Answer Draft)
+  // 2. AI Auto-Tagger (Bloom's Level, Difficulty, CO Mapping, Cross-Department Duplicate Check & Model Answer Draft)
   app.post('/api/ai/analyze-question', async (req, res) => {
     try {
       const { questionText, marks, subjectName, courseOutcomes, existingQuestions } = req.body ?? {};
@@ -143,19 +144,24 @@ Requirements:
       const ai = getGeminiClient();
       const coList = Array.isArray(courseOutcomes)
         ? courseOutcomes.map((c: { code: string; description: string }) => `${c.code}: ${c.description}`).join('\n')
-        : 'CO1-CO5 standard IT outcomes';
+        : 'CO1-CO5 standard course outcomes';
 
       const sampleExisting = Array.isArray(existingQuestions)
-        ? existingQuestions.slice(0, 25).map((q: { id: string; questionText: string }) => `[${q.id}] ${q.questionText}`).join('\n')
+        ? existingQuestions
+            .slice(0, 40)
+            .map((q: { id: string; subjectCode?: string; deptCode?: string; questionText: string }) =>
+              `[${q.deptCode || ''}:${q.subjectCode || q.id}] ${q.questionText}`
+            )
+            .join('\n')
         : '';
 
-      const prompt = `Analyze this university IT exam question for ${subjectName || 'Information Technology'} (${marks || 2} marks):
+      const prompt = `Analyze this Hindustan College exam question for ${subjectName || 'Academic Course'} (${marks || 2} marks):
 Question: "${questionText}"
 
 Course Outcomes:
 ${coList}
 
-Existing Questions in Bank (check for semantic duplication):
+Existing Questions Across Departments (check for semantic duplication):
 ${sampleExisting || 'None provided'}
 
 Return:
@@ -163,8 +169,8 @@ Return:
 - difficulty: one of Easy, Medium, Hard
 - coCode: best matching CO (CO1, CO2, CO3, CO4, or CO5)
 - rationale: concise 1-sentence justification for the Bloom's and CO tags
-- isNearDuplicate: true if semantically very similar to any existing question above
-- duplicateReason: explanation if near-duplicate, otherwise empty string
+- isNearDuplicate: true if semantically very similar to any existing question above (even in another subject/department)
+- duplicateReason: explanation citing the matching question if near-duplicate, otherwise empty string
 - suggestedModelAnswer: concise, accurate model answer
 - suggestedMarkSplit: array of { point, marks } summing to ${Number(marks) || 2}`;
 
@@ -239,7 +245,7 @@ Return:
         )
         .join('\n\n');
 
-      const prompt = `Act as an Academic Scrutiny & NBA/NAAC Audit Reviewer for Hindustan College Department of Information Technology.
+      const prompt = `Act as an Academic Scrutiny & NBA/NAAC Audit Reviewer for Hindustan College.
 Review this ${examType || 'Semester Exam'} question paper for "${subjectName}" (Max Marks: ${maxMarks}):
 
 ${summary}
@@ -272,6 +278,57 @@ Provide:
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to review paper.';
       console.error('AI review-paper error:', message);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // 4. AI Blueprint Gap Advisor (explains why a blueprint cannot be met & exact steps to close shortfalls)
+  app.post('/api/ai/explain-gap', async (req, res) => {
+    try {
+      const { subjectCode, subjectName, setCode, gaps } = req.body ?? {};
+      if (!subjectCode || !Array.isArray(gaps) || gaps.length === 0) {
+        res.status(400).json({ error: 'Provide subjectCode and non-empty gaps array.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const gapLines = gaps
+        .map(
+          (g: { part: string; questionType: string; marksEach: number; required: number; available: number; missing: number }) =>
+            `- Part ${g.part}: needs ${g.required} ${g.questionType} (${g.marksEach}M) questions, only ${g.available} unused approved found (shortfall: ${g.missing})`
+        )
+        .join('\n');
+
+      const prompt = `You are an examination advisor at Hindustan College.
+A faculty member tried to generate ${setCode || 'Set A'} for ${subjectCode} (${subjectName || ''}) and hit question bank shortfalls:
+${gapLines}
+
+Write a clear, helpful, plain-language explanation telling the educator:
+1. summary: Why the blueprint cannot be completed right now (1-2 sentences).
+2. stepsToFix: 2-4 concrete actions (e.g., approve submitted questions, add X questions of Y marks in Unit Z, or use AI Fill Missing Questions).`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: { type: Type.STRING },
+              stepsToFix: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: ['summary', 'stepsToFix'],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? '{}').trim();
+      res.json(JSON.parse(rawText));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to explain blueprint gap.';
+      console.error('AI explain-gap error:', message);
       res.status(500).json({ error: message });
     }
   });

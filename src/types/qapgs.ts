@@ -1,8 +1,10 @@
 export type UserRole = 'admin' | 'hod' | 'faculty' | 'exam_cell';
 export type UserStatus = 'active' | 'inactive';
 
+export type DeptCode = 'IT' | 'CS' | 'CM' | 'MA' | 'LN' | string;
+
 export type ProgrammeType = 'UG' | 'PG';
-export type SubjectType = 'Theory' | 'Practical';
+export type SubjectType = 'Core' | 'Elective' | 'Language' | 'Practical';
 
 export type QuestionType =
   | 'MCQ'
@@ -12,7 +14,8 @@ export type QuestionType =
   | 'ShortAnswer'
   | 'Paragraph'
   | 'Essay'
-  | 'CaseStudy';
+  | 'CaseStudy'
+  | 'Problem';
 
 export type DifficultyLevel = 'Easy' | 'Medium' | 'Hard';
 export type BloomLevel =
@@ -44,13 +47,35 @@ export type ExamType =
 export type ChoiceMode = 'Answer All' | 'Either / Or' | 'Any N of M';
 export type GenerationMode = 'Automatic' | 'Semi-Automatic' | 'Manual';
 
+export type ModuleKey =
+  | 'dashboard'
+  | 'academic_setup'
+  | 'syllabus'
+  | 'question_bank'
+  | 'paper_patterns'
+  | 'generate_paper'
+  | 'review_approval'
+  | 'paper_history'
+  | 'reports'
+  | 'roles_permissions';
+
+export type PermissionMatrix = Record<ModuleKey, Record<UserRole, boolean>>;
+
+export interface Department {
+  code: string;
+  name: string;
+  isCommonLanguage?: boolean;
+  status: 'active' | 'inactive';
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
   email: string;
   role: UserRole;
-  designation?: string;
+  departmentCode: string;
   department: string;
+  designation?: string;
   assignedSubjectIds: string[];
   status: UserStatus;
   createdAt?: unknown;
@@ -71,7 +96,9 @@ export interface SyllabusUnit {
 
 export interface Subject {
   id: string;
+  deptCode: string;
   code: string;
+  syllabusCode: string;
   name: string;
   programme: ProgrammeType;
   degree: string;
@@ -79,6 +106,7 @@ export interface Subject {
   regulation: string;
   credits: number;
   subjectType: SubjectType;
+  isCommonLanguage?: boolean;
   academicYear: string;
   assignedFacultyIds: string[];
   syllabusLocked: boolean;
@@ -98,12 +126,14 @@ export interface MarkSplitItem {
 
 export interface Question {
   id: string;
+  deptCode: string;
   subjectId: string;
   subjectCode: string;
   unitNo: number;
   topic: string;
   questionType: QuestionType;
   questionText: string;
+  normalizedText?: string;
   mcqOptions?: string[];
   correctOption?: string;
   marks: number;
@@ -116,6 +146,7 @@ export interface Question {
   alternativeAnswers?: string;
   reference?: string;
   equationLatex?: string;
+  diagramNote?: string;
   status: QuestionStatus;
   reviewRemarks?: string;
   usageCount: number;
@@ -140,8 +171,11 @@ export interface BlueprintSectionRule {
 export interface Blueprint {
   id: string;
   name: string;
+  deptCode: string;
   programme: ProgrammeType;
   subjectId: string;
+  subjectCode: string;
+  subjectType: SubjectType;
   examType: ExamType;
   maxMarks: number;
   duration: string;
@@ -194,9 +228,11 @@ export interface Paper {
   id: string;
   title: string;
   blueprintId: string;
+  deptCode: string;
   subjectId: string;
   subjectCode: string;
   subjectName: string;
+  syllabusCode: string;
   programme: ProgrammeType;
   degree: string;
   semester: number;
@@ -227,7 +263,8 @@ export interface Paper {
 
 export interface AuditLog {
   id: string;
-  entityType: 'paper' | 'question' | 'subject' | 'user';
+  deptCode: string;
+  entityType: 'paper' | 'question' | 'subject' | 'user' | 'permissions';
   entityId: string;
   entityTitle: string;
   action: string;
@@ -240,6 +277,7 @@ export interface AuditLog {
 
 export interface NotificationItem {
   id: string;
+  deptCode: string;
   recipientUid: string;
   targetRole: 'all' | UserRole;
   title: string;
@@ -251,10 +289,4 @@ export interface NotificationItem {
   createdAt?: unknown;
 }
 
-export type WorkspaceTab =
-  | 'overview'
-  | 'department'
-  | 'question_bank'
-  | 'paper_generator'
-  | 'reviews_papers'
-  | 'analytics_admin';
+export type WorkspaceTab = ModuleKey;

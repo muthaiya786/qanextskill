@@ -5,19 +5,16 @@ import {
   ArrowUp,
   CheckCircle2,
   Eye,
-  Plus,
   RefreshCw,
   Save,
   Send,
   Sparkles,
   Wand2,
 } from 'lucide-react';
+import { buildDefaultPatternForSubject } from '../lib/demoData';
 import { generateDocId } from '../lib/firebase';
 import type {
   Blueprint,
-  BlueprintSectionRule,
-  ChoiceMode,
-  ExamType,
   GenerationMode,
   Paper,
   PaperQuestionSnapshot,
@@ -33,43 +30,39 @@ interface PaperGeneratorStudioProps {
   subjects: Subject[];
   blueprints: Blueprint[];
   questions: Question[];
-  onSaveBlueprint: (
-    bp: Omit<Blueprint, 'createdAt' | 'updatedAt'>,
-    isNew: boolean
-  ) => Promise<void>;
+  existingPapers: Paper[];
   onSavePaper: (
     paper: Omit<Paper, 'createdAt' | 'updatedAt'>,
     usedQuestionIds: string[]
   ) => Promise<void>;
 }
 
-const DEFAULT_INSTRUCTIONS = [
-  'Answer ALL questions in Part A.',
-  'Answer ONE question from each pair in Part B (Either / Or).',
-  'Answer the required number of questions in Part C.',
-  'Assume missing data suitably if any, and state clearly.',
-];
+interface GapDetail {
+  part: string;
+  questionType: QuestionType;
+  marksEach: number;
+  required: number;
+  available: number;
+  missing: number;
+}
 
 export function PaperGeneratorStudio({
   profile,
   subjects,
   blueprints,
   questions,
-  onSaveBlueprint,
+  existingPapers,
   onSavePaper,
 }: PaperGeneratorStudioProps) {
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     subjects[0]?.id || ''
-  );
-  const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>(
-    blueprints[0]?.id || ''
   );
   const [generationMode, setGenerationMode] =
     useState<GenerationMode>('Automatic');
   const [setCode, setSetCode] = useState<'Set A' | 'Set B' | 'Set C'>('Set A');
   const [examMonthYear, setExamMonthYear] = useState('April / May 2026');
   const [excludeRecentlyUsed, setExcludeRecentlyUsed] = useState(true);
-  const [includeUnapprovedDrafts, setIncludeUnapprovedDrafts] = useState(false);
+  const [keepSetsDisjoint, setKeepSetsDisjoint] = useState(true);
 
   const [draftSections, setDraftSections] = useState<PaperSection[]>([]);
   const [previewAnswerKey, setPreviewAnswerKey] = useState(false);
@@ -77,6 +70,12 @@ export function PaperGeneratorStudio({
     secIdx: number;
     qIdx: number;
   } | null>(null);
+  const [gapReport, setGapReport] = useState<GapDetail[]>([]);
+  const [aiGapAdvice, setAiGapAdvice] = useState<{
+    summary: string;
+    stepsToFix: string[];
+  } | null>(null);
+  const [explainingGap, setExplainingGap] = useState(false);
   const [aiFilling, setAiFilling] = useState(false);
   const [aiCritique, setAiCritique] = useState<{
     overallVerdict: string;
@@ -87,56 +86,44 @@ export function PaperGeneratorStudio({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [savingPaper, setSavingPaper] = useState(false);
 
-  // Blueprint builder modal
-  const [showBlueprintModal, setShowBlueprintModal] = useState(false);
-  const [bpName, setBpName] = useState('');
-  const [bpExamType, setBpExamType] = useState<ExamType>('Semester Exam');
-  const [bpDuration, setBpDuration] = useState('3 Hours');
-  const [bpMaxMarks, setBpMaxMarks] = useState(75);
-  const [bpSections, setBpSections] = useState<BlueprintSectionRule[]>([
-    {
-      part: 'A',
-      label: 'Short Answer Questions',
-      questionType: 'ShortAnswer',
-      questionsToSet: 10,
-      questionsToAnswer: 10,
-      marksEach: 2,
-      choiceMode: 'Answer All',
-    },
-    {
-      part: 'B',
-      label: 'Paragraph Questions (Either / Or)',
-      questionType: 'Paragraph',
-      questionsToSet: 5,
-      questionsToAnswer: 5,
-      marksEach: 5,
-      choiceMode: 'Either / Or',
-    },
-    {
-      part: 'C',
-      label: 'Essay Questions (Any 3 of 5)',
-      questionType: 'Essay',
-      questionsToSet: 5,
-      questionsToAnswer: 3,
-      marksEach: 10,
-      choiceMode: 'Any N of M',
-    },
-  ]);
-
   const activeSubject =
     subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
-  const activeBlueprint =
-    blueprints.find((b) => b.id === selectedBlueprintId) || blueprints[0] || null;
 
-  const eligiblePool = useMemo(() => {
+  const activeBlueprint = useMemo(() => {
+    if (!activeSubject) return null;
+    return (
+      blueprints.find((b) => b.subjectId === activeSubject.id) ||
+      buildDefaultPatternForSubject(
+        activeSubject,
+        profile.uid,
+        profile.displayName
+      )
+    );
+  }, [activeSubject, blueprints, profile.uid, profile.displayName]);
+
+  // Question IDs already used in OTHER sets of the same subject (to keep Sets A, B, C disjoint)
+  const otherSetQuestionIds = useMemo(() => {
+    if (!activeSubject || !keepSetsDisjoint) return new Set<string>();
+    const ids = new Set<string>();
+    for (const p of existingPapers) {
+      if (p.subjectId === activeSubject.id && p.setCode !== setCode) {
+        for (const sec of p.sections) {
+          for (const q of sec.questions) {
+            ids.add(q.questionId);
+          }
+        }
+      }
+    }
+    return ids;
+  }, [activeSubject, existingPapers, keepSetsDisjoint, setCode]);
+
+  // Approved-only pool for the chosen subject
+  const approvedSubjectPool = useMemo(() => {
     if (!activeSubject) return [];
-    return questions.filter((q) => {
-      if (q.subjectId !== activeSubject.id) return false;
-      if (!includeUnapprovedDrafts && q.status !== 'Approved') return false;
-      if (excludeRecentlyUsed && q.usageCount > 0) return false;
-      return true;
-    });
-  }, [activeSubject, questions, includeUnapprovedDrafts, excludeRecentlyUsed]);
+    return questions.filter(
+      (q) => q.subjectId === activeSubject.id && q.status === 'Approved'
+    );
+  }, [activeSubject, questions]);
 
   function toSnapshot(
     q: Question,
@@ -170,13 +157,14 @@ export function PaperGeneratorStudio({
   function buildPaperFromPool(mode: GenerationMode) {
     if (!activeSubject || !activeBlueprint) return;
     setAiCritique(null);
+    setAiGapAdvice(null);
     setStatusMessage(null);
 
-    const usedIds = new Set<string>();
+    const usedInPaper = new Set<string>();
     const sections: PaperSection[] = [];
+    const gaps: GapDetail[] = [];
     let runningQNo = 1;
 
-    // Shuffle helper for Set A / B / C variation
     const shuffle = <T,>(arr: T[]): T[] => {
       const copy = [...arr];
       for (let i = copy.length - 1; i > 0; i--) {
@@ -186,12 +174,6 @@ export function PaperGeneratorStudio({
       return copy;
     };
 
-    const fullSubjectPool = questions.filter(
-      (q) =>
-        q.subjectId === activeSubject.id &&
-        (includeUnapprovedDrafts || q.status === 'Approved')
-    );
-
     for (const rule of activeBlueprint.sections) {
       const sectionQuestions: PaperQuestionSnapshot[] = [];
       const slotsNeeded =
@@ -200,24 +182,53 @@ export function PaperGeneratorStudio({
           : rule.questionsToSet;
 
       if (mode !== 'Manual') {
-        // Match by marks first, then questionType, preferring unused pool
-        const primaryMatches = shuffle(
-          eligiblePool.filter(
+        // Priority 1: Approved, exact marks & type, unused (usageCount===0), not in other sets
+        const tier1 = shuffle(
+          approvedSubjectPool.filter(
             (q) =>
-              !usedIds.has(q.id) &&
+              !usedInPaper.has(q.id) &&
+              !otherSetQuestionIds.has(q.id) &&
+              (!excludeRecentlyUsed || q.usageCount === 0) &&
               q.marks === rule.marksEach &&
-              (q.questionType === rule.questionType || rule.marksEach === q.marks)
+              q.questionType === rule.questionType
           )
         );
-        const fallbackMatches = shuffle(
-          fullSubjectPool.filter(
+        // Priority 2: Approved, exact marks, not in other sets (allows recently used if excludeRecentlyUsed=false or fallback)
+        const tier2 = shuffle(
+          approvedSubjectPool.filter(
             (q) =>
-              !usedIds.has(q.id) &&
-              !primaryMatches.some((p) => p.id === q.id) &&
-              q.marks === rule.marksEach
+              !usedInPaper.has(q.id) &&
+              !otherSetQuestionIds.has(q.id) &&
+              !tier1.some((t) => t.id === q.id) &&
+              q.marks === rule.marksEach &&
+              (!excludeRecentlyUsed || q.usageCount === 0)
           )
         );
-        const combined = [...primaryMatches, ...fallbackMatches];
+        // Priority 3 (only if excludeRecentlyUsed is unchecked): previously used approved questions not in other sets
+        const tier3 = !excludeRecentlyUsed
+          ? shuffle(
+              approvedSubjectPool.filter(
+                (q) =>
+                  !usedInPaper.has(q.id) &&
+                  !otherSetQuestionIds.has(q.id) &&
+                  !tier1.some((t) => t.id === q.id) &&
+                  !tier2.some((t) => t.id === q.id) &&
+                  q.marks === rule.marksEach
+              )
+            )
+          : [];
+
+        const combined = [...tier1, ...tier2, ...tier3];
+        if (combined.length < slotsNeeded) {
+          gaps.push({
+            part: rule.part,
+            questionType: rule.questionType,
+            marksEach: rule.marksEach,
+            required: slotsNeeded,
+            available: combined.length,
+            missing: slotsNeeded - combined.length,
+          });
+        }
 
         if (rule.choiceMode === 'Either / Or') {
           for (let p = 0; p < rule.questionsToSet; p++) {
@@ -226,7 +237,7 @@ export function PaperGeneratorStudio({
             const second = combined[p * 2 + 1];
 
             if (first) {
-              usedIds.add(first.id);
+              usedInPaper.add(first.id);
               sectionQuestions.push(toSnapshot(first, qNoStr, 'a', false));
             } else {
               sectionQuestions.push(
@@ -235,7 +246,7 @@ export function PaperGeneratorStudio({
             }
 
             if (second) {
-              usedIds.add(second.id);
+              usedInPaper.add(second.id);
               sectionQuestions.push(toSnapshot(second, qNoStr, 'b', true));
             } else {
               sectionQuestions.push(
@@ -248,7 +259,7 @@ export function PaperGeneratorStudio({
             const qNoStr = String(runningQNo++);
             const chosen = combined[i];
             if (chosen) {
-              usedIds.add(chosen.id);
+              usedInPaper.add(chosen.id);
               sectionQuestions.push(toSnapshot(chosen, qNoStr));
             } else {
               sectionQuestions.push(
@@ -258,7 +269,6 @@ export function PaperGeneratorStudio({
           }
         }
       } else {
-        // Manual mode initializes empty slots ready for faculty selection
         if (rule.choiceMode === 'Either / Or') {
           for (let p = 0; p < rule.questionsToSet; p++) {
             const qNoStr = String(runningQNo++);
@@ -291,17 +301,18 @@ export function PaperGeneratorStudio({
     }
 
     setDraftSections(sections);
+    setGapReport(gaps);
     const missingCount = sections
       .flatMap((s) => s.questions)
       .filter((q) => q.questionId === 'EMPTY_SLOT').length;
 
     if (missingCount > 0 && mode !== 'Manual') {
       setStatusMessage(
-        `${missingCount} slot(s) could not be filled from existing ${activeSubject.code} bank questions. Use "AI Fill Missing Slots" or pick manually.`
+        `${missingCount} slot(s) could not be filled with unused approved ${activeSubject.code} questions (${setCode} stays disjoint from other sets). See gaps below to fix or use AI Fill.`
       );
     } else {
       setStatusMessage(
-        `${setCode} composed cleanly using ${mode} mode.`
+        `${setCode} composed cleanly using ${mode} mode with approved ${activeSubject.code} questions only.`
       );
     }
   }
@@ -321,7 +332,7 @@ export function PaperGeneratorStudio({
       unitNo: 1,
       topic: 'Unassigned Slot',
       questionType,
-      questionText: `[Empty ${marks}-mark slot — click Swap or AI Fill Missing Slots]`,
+      questionText: `[Empty ${marks}-mark ${questionType} slot — click Swap or AI Fill]`,
       marks,
       difficulty: 'Medium',
       bloomLevel: 'Understand',
@@ -329,6 +340,31 @@ export function PaperGeneratorStudio({
       modelAnswer: '',
       markSplit: [{ point: 'Evaluation key', marks }],
     };
+  }
+
+  async function handleAiExplainGap() {
+    if (!activeSubject || gapReport.length === 0) return;
+    setExplainingGap(true);
+    setAiGapAdvice(null);
+    try {
+      const res = await fetch('/api/ai/explain-gap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subjectCode: activeSubject.code,
+          subjectName: activeSubject.name,
+          setCode,
+          gaps: gapReport,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to explain gap.');
+      setAiGapAdvice(data);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to reach AI advisor.');
+    } finally {
+      setExplainingGap(false);
+    }
   }
 
   async function handleAiFillMissingSlots() {
@@ -349,7 +385,7 @@ export function PaperGeneratorStudio({
 
         if (emptyIndices.length === 0) continue;
 
-        const batchCount = Math.min(emptyIndices.length, 5);
+        const batchCount = Math.min(emptyIndices.length, 6);
         const unitIndex = (sIdx % Math.max(activeSubject.units.length, 1)) + 1;
         const unit = activeSubject.units.find((u) => u.unitNo === unitIndex);
 
@@ -399,7 +435,11 @@ export function PaperGeneratorStudio({
       }
 
       setDraftSections(updated);
-      setStatusMessage('AI drafted questions and answer keys for open slots.');
+      const remainingEmpty = updated
+        .flatMap((s) => s.questions)
+        .filter((q) => q.questionId === 'EMPTY_SLOT').length;
+      if (remainingEmpty === 0) setGapReport([]);
+      setStatusMessage('AI filled open slots with matching answer keys.');
     } catch (err) {
       setStatusMessage(
         err instanceof Error ? err.message : 'Unable to fill slots with AI.'
@@ -447,6 +487,15 @@ export function PaperGeneratorStudio({
 
   function handleSwapQuestion(q: Question) {
     if (!swapTarget) return;
+    // Never repeat a question inside the same paper
+    const alreadyInPaper = draftSections
+      .flatMap((s) => s.questions)
+      .some((item) => item.questionId === q.id);
+    if (alreadyInPaper) {
+      setStatusMessage('That question is already placed elsewhere in this paper. Choose a different approved question.');
+      setSwapTarget(null);
+      return;
+    }
     const { secIdx, qIdx } = swapTarget;
     const next = draftSections.map((s) => ({ ...s, questions: [...s.questions] }));
     const current = next[secIdx].questions[qIdx];
@@ -460,46 +509,12 @@ export function PaperGeneratorStudio({
     setSwapTarget(null);
   }
 
-  async function handleSaveNewBlueprint(e: React.FormEvent) {
-    e.preventDefault();
-    const total = bpSections.reduce(
-      (sum, s) => sum + s.questionsToAnswer * s.marksEach,
-      0
-    );
-    if (total !== Number(bpMaxMarks)) {
-      setStatusMessage(
-        `Blueprint section total (${total}) must equal Maximum Marks (${bpMaxMarks}).`
-      );
-      return;
-    }
-    const id = generateDocId('bp');
-    await onSaveBlueprint(
-      {
-        id,
-        name: bpName.trim(),
-        programme: activeSubject?.programme || 'UG',
-        subjectId: 'COMMON',
-        examType: bpExamType,
-        maxMarks: Number(bpMaxMarks),
-        duration: bpDuration.trim(),
-        sections: bpSections,
-        difficultyMix: { easy: 30, medium: 50, hard: 20 },
-        createdBy: profile.uid,
-        createdByName: profile.displayName,
-      },
-      true
-    );
-    setSelectedBlueprintId(id);
-    setShowBlueprintModal(false);
-    setBpName('');
-  }
-
   async function handleCommitPaper(status: 'Draft' | 'Submitted') {
     if (!activeSubject || !activeBlueprint || draftSections.length === 0) return;
     const flatQuestions = draftSections.flatMap((s) => s.questions);
     const hasEmpty = flatQuestions.some((q) => q.questionId === 'EMPTY_SLOT');
     if (hasEmpty) {
-      setStatusMessage('Please fill or swap all empty slots before saving this paper.');
+      setStatusMessage('Fill or swap all empty slots before saving this paper.');
       return;
     }
 
@@ -510,9 +525,11 @@ export function PaperGeneratorStudio({
         id,
         title: `${activeSubject.code} ${activeSubject.name} — ${activeBlueprint.examType} (${setCode})`,
         blueprintId: activeBlueprint.id,
+        deptCode: activeSubject.deptCode,
         subjectId: activeSubject.id,
         subjectCode: activeSubject.code,
         subjectName: activeSubject.name,
+        syllabusCode: activeSubject.syllabusCode,
         programme: activeSubject.programme,
         degree: activeSubject.degree,
         semester: activeSubject.semester,
@@ -523,7 +540,9 @@ export function PaperGeneratorStudio({
         duration: activeBlueprint.duration,
         maxMarks: activeBlueprint.maxMarks,
         setCode,
-        instructions: DEFAULT_INSTRUCTIONS,
+        instructions: activeBlueprint.sections.map(
+          (sec) => `Part ${sec.part}: ${sec.label} (${sec.questionsToAnswer} × ${sec.marksEach} = ${sec.questionsToAnswer * sec.marksEach} Marks).`
+        ),
         generationMode,
         sections: draftSections,
         status,
@@ -535,21 +554,16 @@ export function PaperGeneratorStudio({
       };
       const bankIds = flatQuestions
         .map((q) => q.questionId)
-        .filter((qid) => questions.some((bq) => bq.id === qid && bq.status === 'Approved'));
+        .filter((qid) => approvedSubjectPool.some((bq) => bq.id === qid));
 
       await onSavePaper(paper, bankIds);
-      setStatusMessage(
-        status === 'Submitted'
-          ? `Paper submitted to HOD for review and approval.`
-          : `Paper saved as Draft in Approvals & Papers.`
-      );
       setDraftSections([]);
+      setGapReport([]);
     } finally {
       setSavingPaper(false);
     }
   }
 
-  // Live Balance Analytics
   const flatDraft = draftSections.flatMap((s) => s.questions);
   const totalPaperMarks = draftSections.reduce((s, sec) => s + sec.totalMarks, 0);
   const emptySlotsCount = flatDraft.filter((q) => q.questionId === 'EMPTY_SLOT').length;
@@ -564,46 +578,61 @@ export function PaperGeneratorStudio({
     return map;
   }, [flatDraft]);
 
+  const swapCandidates = useMemo(() => {
+    if (!swapTarget || !activeSubject) return [];
+    const targetMarks = draftSections[swapTarget.secIdx]?.marksEach;
+    const usedIds = new Set(flatDraft.map((q) => q.questionId));
+    return approvedSubjectPool.filter(
+      (q) =>
+        q.marks === targetMarks &&
+        !usedIds.has(q.id) &&
+        !otherSetQuestionIds.has(q.id)
+    );
+  }, [swapTarget, activeSubject, draftSections, flatDraft, approvedSubjectPool, otherSetQuestionIds]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Blueprint & AI Paper Generator
+            Generate question paper
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Configure exam patterns, generate balanced Set A / B / C papers with matching answer keys, and verify unit coverage.
+            Selects approved questions only for the chosen subject, keeps Sets A–C disjoint, and reports bank shortfalls clearly.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setShowBlueprintModal(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+          disabled={!activeSubject || !activeBlueprint}
+          onClick={() => buildPaperFromPool(generationMode)}
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
         >
-          <Plus className="w-4 h-4" />
-          <span>New Blueprint</span>
+          <Wand2 className="w-4 h-4" />
+          <span>Compose {setCode}</span>
         </button>
       </div>
 
-      {/* Step 1: Configuration Deck */}
+      {/* Config */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
+          <div className="lg:col-span-2">
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Subject
+              Subject & pattern
             </label>
             <select
               value={selectedSubjectId}
               onChange={(e) => {
                 setSelectedSubjectId(e.target.value);
                 setDraftSections([]);
+                setGapReport([]);
+                setAiGapAdvice(null);
               }}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
             >
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.code} · {s.name}
+                  {s.code} ({s.deptCode}) · {s.name} — {s.subjectType}
                 </option>
               ))}
             </select>
@@ -611,43 +640,23 @@ export function PaperGeneratorStudio({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Blueprint / Pattern
-            </label>
-            <select
-              value={selectedBlueprintId}
-              onChange={(e) => {
-                setSelectedBlueprintId(e.target.value);
-                setDraftSections([]);
-              }}
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-            >
-              {blueprints.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.maxMarks}M)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Generation Mode
+              Generation mode
             </label>
             <select
               value={generationMode}
               onChange={(e) => setGenerationMode(e.target.value as GenerationMode)}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
             >
-              <option value="Automatic">Automatic (Balanced Selection)</option>
+              <option value="Automatic">Automatic (Approved Bank)</option>
               <option value="Semi-Automatic">Semi-Automatic (Fill + Swap)</option>
-              <option value="Manual">Manual (Pick Every Question)</option>
+              <option value="Manual">Manual (Pick Every Slot)</option>
             </select>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Paper Set
+                Paper set
               </label>
               <select
                 value={setCode}
@@ -663,7 +672,7 @@ export function PaperGeneratorStudio({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Exam Session
+                Exam session
               </label>
               <input
                 type="text"
@@ -675,8 +684,8 @@ export function PaperGeneratorStudio({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-5 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-5">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -688,26 +697,22 @@ export function PaperGeneratorStudio({
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={includeUnapprovedDrafts}
-                onChange={(e) => setIncludeUnapprovedDrafts(e.target.checked)}
+                checked={keepSetsDisjoint}
+                onChange={(e) => setKeepSetsDisjoint(e.target.checked)}
               />
-              <span>Include Draft/Submitted bank questions</span>
+              <span>Keep Sets A / B / C disjoint</span>
             </label>
           </div>
 
-          <button
-            type="button"
-            disabled={!activeSubject || !activeBlueprint}
-            onClick={() => buildPaperFromPool(generationMode)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-          >
-            <Wand2 className="w-4 h-4" />
-            <span>Compose {setCode} Paper</span>
-          </button>
+          {activeSubject && (
+            <span className="font-mono text-slate-500 tabular-nums">
+              {approvedSubjectPool.length} approved questions available in {activeSubject.code}
+            </span>
+          )}
         </div>
 
         {activeBlueprint && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-1">
             {activeBlueprint.sections.map((sec) => (
               <div
                 key={sec.part}
@@ -717,9 +722,9 @@ export function PaperGeneratorStudio({
                   Part {sec.part} · {sec.choiceMode}
                 </p>
                 <p className="text-slate-600 mt-0.5 tabular-nums">
-                  Answer {sec.questionsToAnswer} of {sec.questionsToSet} × {sec.marksEach}M ={' '}
+                  {sec.questionsToAnswer} of {sec.questionsToSet} × {sec.marksEach}M ={' '}
                   <span className="font-mono font-semibold text-slate-900">
-                    {sec.questionsToAnswer * sec.marksEach} Marks
+                    {sec.questionsToAnswer * sec.marksEach}M
                   </span>
                 </p>
               </div>
@@ -735,35 +740,82 @@ export function PaperGeneratorStudio({
         </div>
       )}
 
-      {/* Step 2: Live Paper Composer & Exam Preview */}
+      {/* Bank Gap Diagnostic Banner */}
+      {gapReport.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-amber-950">
+                Blueprint shortfall report for {activeSubject?.code}
+              </h2>
+              <p className="text-xs text-amber-900 mt-0.5">
+                Only approved, non-repeating questions for this subject are eligible. Missing slots:
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleAiExplainGap}
+                disabled={explainingGap}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-950 bg-white border border-amber-300 rounded-lg hover:bg-amber-100"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{explainingGap ? 'Analyzing...' : 'AI explain gap'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAiFillMissingSlots}
+                disabled={aiFilling}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{aiFilling ? 'Drafting...' : `AI fill ${emptySlotsCount} missing`}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {gapReport.map((g) => (
+              <div key={g.part} className="bg-white border border-amber-200 rounded-lg p-3 text-xs">
+                <p className="font-semibold text-slate-900">
+                  Part {g.part} ({g.questionType} · {g.marksEach}M)
+                </p>
+                <p className="text-slate-600 mt-0.5 tabular-nums">
+                  Needed {g.required} · Found {g.available} ·{' '}
+                  <span className="font-semibold text-red-700">Missing {g.missing}</span>
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {aiGapAdvice && (
+            <div className="bg-white border border-amber-200 rounded-lg p-4 text-xs text-slate-700 space-y-2">
+              <p className="font-semibold text-slate-900">{aiGapAdvice.summary}</p>
+              <ul className="list-disc pl-4 space-y-1">
+                {aiGapAdvice.stepsToFix.map((step, idx) => (
+                  <li key={idx}>{step}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Composer & Exam Format Preview */}
       {draftSections.length > 0 && activeSubject && activeBlueprint && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Paper Sheet */}
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewAnswerKey(!previewAnswerKey)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>
-                    {previewAnswerKey ? 'Viewing: Answer Key' : 'Viewing: Student Question Paper'}
-                  </span>
-                </button>
-                {emptySlotsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleAiFillMissingSlots}
-                    disabled={aiFilling}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-60"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{aiFilling ? 'AI Filling...' : `AI Fill ${emptySlotsCount} Missing`}</span>
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAnswerKey(!previewAnswerKey)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>
+                  {previewAnswerKey ? 'Viewing: Answer key' : 'Viewing: Student paper'}
+                </span>
+              </button>
 
               <button
                 type="button"
@@ -772,11 +824,11 @@ export function PaperGeneratorStudio({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>{critiquing ? 'Checking Balance...' : 'AI Scrutiny Check'}</span>
+                <span>{critiquing ? 'Checking balance...' : 'AI scrutiny check'}</span>
               </button>
             </div>
 
-            {/* Official Header Preview */}
+            {/* Official Header */}
             <div className="border border-slate-300 rounded-lg p-5 space-y-3 text-center">
               <div className="flex justify-end">
                 <div className="border border-slate-400 px-3 py-1 text-xs font-mono">
@@ -784,7 +836,7 @@ export function PaperGeneratorStudio({
                 </div>
               </div>
               <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">
-                Hindustan College · Department of Information Technology
+                Hindustan College · Department {activeSubject.deptCode}
               </h2>
               <p className="text-xs font-semibold text-slate-700">
                 {activeBlueprint.examType} Examination — {examMonthYear} ({setCode})
@@ -794,10 +846,10 @@ export function PaperGeneratorStudio({
                   <span className="font-semibold">Subject:</span> {activeSubject.code} — {activeSubject.name}
                 </p>
                 <p>
-                  <span className="font-semibold">Programme:</span> {activeSubject.degree} (Sem {activeSubject.semester})
+                  <span className="font-semibold">Syllabus:</span> {activeSubject.syllabusCode}
                 </p>
                 <p>
-                  <span className="font-semibold">Time:</span> {activeBlueprint.duration}
+                  <span className="font-semibold">Duration:</span> {activeBlueprint.duration}
                 </p>
                 <p>
                   <span className="font-semibold">Maximum Marks:</span> {activeBlueprint.maxMarks}
@@ -853,17 +905,20 @@ export function PaperGeneratorStudio({
                                 }`}
                               />
                             </div>
+                            {q.mcqOptions && q.mcqOptions.length > 0 && (
+                              <p className="text-xs text-slate-600 pl-7">
+                                {q.mcqOptions
+                                  .map((opt, oi) => `(${String.fromCharCode(65 + oi)}) ${opt}`)
+                                  .join('   ')}
+                              </p>
+                            )}
                             <p className="text-xs font-mono text-slate-500 pl-7">
                               Unit {q.unitNo} · {q.coCode} · {q.bloomLevel} · {q.difficulty} · {q.marks}M
                             </p>
                             {previewAnswerKey && (
-                              <div className="ml-7 mt-2 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 space-y-1">
-                                <p>
-                                  <span className="font-semibold text-slate-900">
-                                    Answer Key:{' '}
-                                  </span>
-                                  {q.modelAnswer || 'Not specified'}
-                                </p>
+                              <div className="ml-7 mt-2 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
+                                <span className="font-semibold text-slate-900">Answer key: </span>
+                                {q.modelAnswer || 'Not specified'}
                               </div>
                             )}
                           </div>
@@ -903,22 +958,21 @@ export function PaperGeneratorStudio({
             </div>
           </div>
 
-          {/* Live Validation & Actions Sidebar */}
           <div className="lg:col-span-4 space-y-5">
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
               <h3 className="text-sm font-semibold text-slate-900">
-                Live Blueprint Validation
+                Live validation
               </h3>
 
               <div className="space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Total Paper Marks</span>
+                  <span className="text-slate-600">Total paper marks</span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {totalPaperMarks} / {activeBlueprint.maxMarks}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Filled Slots</span>
+                  <span className="text-slate-600">Filled slots</span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {flatDraft.length - emptySlotsCount} / {flatDraft.length}
                   </span>
@@ -927,7 +981,7 @@ export function PaperGeneratorStudio({
 
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 <p className="text-xs font-medium text-slate-700">
-                  Unit Coverage (Marks)
+                  Unit coverage (Marks)
                 </p>
                 {[1, 2, 3, 4, 5].map((u) => (
                   <div key={u} className="flex items-center gap-2 text-xs">
@@ -958,7 +1012,7 @@ export function PaperGeneratorStudio({
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Save Paper as Draft</span>
+                  <span>Save as draft</span>
                 </button>
                 <button
                   type="button"
@@ -967,7 +1021,7 @@ export function PaperGeneratorStudio({
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Submit to HOD for Approval</span>
+                  <span>Submit for approval</span>
                 </button>
               </div>
             </div>
@@ -976,16 +1030,14 @@ export function PaperGeneratorStudio({
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                 <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                  <span>AI Scrutiny Feedback</span>
+                  <span>AI scrutiny feedback</span>
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
                   {aiCritique.overallVerdict}
                 </p>
                 {aiCritique.strengths?.length > 0 && (
                   <div>
-                    <p className="text-xs font-semibold text-emerald-800 mb-1">
-                      Strengths
-                    </p>
+                    <p className="text-xs font-semibold text-emerald-800 mb-1">Strengths</p>
                     <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
                       {aiCritique.strengths.map((s, i) => (
                         <li key={i}>{s}</li>
@@ -995,9 +1047,7 @@ export function PaperGeneratorStudio({
                 )}
                 {aiCritique.improvements?.length > 0 && (
                   <div>
-                    <p className="text-xs font-semibold text-amber-800 mb-1">
-                      Suggestions
-                    </p>
+                    <p className="text-xs font-semibold text-amber-800 mb-1">Suggestions</p>
                     <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
                       {aiCritique.improvements.map((s, i) => (
                         <li key={i}>{s}</li>
@@ -1011,13 +1061,13 @@ export function PaperGeneratorStudio({
         </div>
       )}
 
-      {/* Swap Question Picker Modal */}
+      {/* Swap Modal */}
       {swapTarget && activeSubject && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">
-                Select Replacement Question ({draftSections[swapTarget.secIdx]?.marksEach} Marks)
+                Choose approved replacement ({draftSections[swapTarget.secIdx]?.marksEach} Marks)
               </h2>
               <button
                 type="button"
@@ -1027,14 +1077,13 @@ export function PaperGeneratorStudio({
                 Close
               </button>
             </div>
-            <div className="divide-y divide-slate-100">
-              {questions
-                .filter(
-                  (q) =>
-                    q.subjectId === activeSubject.id &&
-                    q.marks === draftSections[swapTarget.secIdx]?.marksEach
-                )
-                .map((q) => (
+            {swapCandidates.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">
+                No unused approved {draftSections[swapTarget.secIdx]?.marksEach}-mark questions left for {activeSubject.code}. Add and approve more questions in Question bank.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {swapCandidates.map((q) => (
                   <button
                     key={q.id}
                     type="button"
@@ -1042,165 +1091,13 @@ export function PaperGeneratorStudio({
                     className="w-full text-left py-3 px-2 hover:bg-slate-50 rounded-lg"
                   >
                     <p className="text-xs font-mono text-slate-500">
-                      Unit {q.unitNo} · {q.coCode} · {q.bloomLevel} · {q.difficulty} · {q.status}
+                      Unit {q.unitNo} · {q.coCode} · {q.bloomLevel} · {q.difficulty} · Used {q.usageCount}x
                     </p>
                     <p className="text-sm text-slate-900 mt-1">{q.questionText}</p>
                   </button>
                 ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* New Blueprint Modal */}
-      {showBlueprintModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <h2 className="text-lg font-semibold text-slate-900">
-              Create Exam Blueprint
-            </h2>
-            <form onSubmit={handleSaveNewBlueprint} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Blueprint Name
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={bpName}
-                    onChange={(e) => setBpName(e.target.value)}
-                    placeholder="e.g. Internal Assessment II (50 Marks)"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Examination Type
-                  </label>
-                  <select
-                    value={bpExamType}
-                    onChange={(e) => setBpExamType(e.target.value as ExamType)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="Internal I">Internal I</option>
-                    <option value="Internal II">Internal II</option>
-                    <option value="Model Exam">Model Exam</option>
-                    <option value="Semester Exam">Semester Exam</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Maximum Marks
-                  </label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={200}
-                    value={bpMaxMarks}
-                    onChange={(e) => setBpMaxMarks(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Duration
-                  </label>
-                  <input
-                    type="text"
-                    value={bpDuration}
-                    onChange={(e) => setBpDuration(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
               </div>
-
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-slate-700">
-                  Sections (Total ={' '}
-                  {bpSections.reduce(
-                    (s, r) => s + r.questionsToAnswer * r.marksEach,
-                    0
-                  )}{' '}
-                  Marks)
-                </p>
-                {bpSections.map((sec, idx) => (
-                  <div
-                    key={sec.part}
-                    className="grid grid-cols-5 gap-2 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                  >
-                    <input
-                      type="text"
-                      value={sec.label}
-                      onChange={(e) => {
-                        const next = [...bpSections];
-                        next[idx].label = e.target.value;
-                        setBpSections(next);
-                      }}
-                      className="col-span-2 px-2 py-1.5 border border-slate-200 rounded bg-white"
-                    />
-                    <select
-                      value={sec.choiceMode}
-                      onChange={(e) => {
-                        const next = [...bpSections];
-                        next[idx].choiceMode = e.target.value as ChoiceMode;
-                        setBpSections(next);
-                      }}
-                      className="px-2 py-1.5 border border-slate-200 rounded bg-white"
-                    >
-                      <option value="Answer All">Answer All</option>
-                      <option value="Either / Or">Either / Or</option>
-                      <option value="Any N of M">Any N of M</option>
-                    </select>
-                    <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={sec.questionsToAnswer}
-                      onChange={(e) => {
-                        const next = [...bpSections];
-                        next[idx].questionsToAnswer = Number(e.target.value);
-                        if (next[idx].choiceMode !== 'Any N of M') {
-                          next[idx].questionsToSet = Number(e.target.value);
-                        }
-                        setBpSections(next);
-                      }}
-                      title="Questions to Answer"
-                      className="px-2 py-1.5 border border-slate-200 rounded bg-white"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={25}
-                      value={sec.marksEach}
-                      onChange={(e) => {
-                        const next = [...bpSections];
-                        next[idx].marksEach = Number(e.target.value);
-                        setBpSections(next);
-                      }}
-                      title="Marks Each"
-                      className="px-2 py-1.5 border border-slate-200 rounded bg-white"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setShowBlueprintModal(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
-                >
-                  Save Blueprint
-                </button>
-              </div>
-            </form>
+            )}
           </div>
         </div>
       )}

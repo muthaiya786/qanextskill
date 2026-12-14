@@ -11,18 +11,21 @@ import {
 } from 'lucide-react';
 import { ROLE_DEFINITIONS } from '../lib/rbac';
 import type {
+  Department,
+  ModuleKey,
   NotificationItem,
   Paper,
   Question,
   Subject,
   UserProfile,
   UserRole,
-  WorkspaceTab,
 } from '../types/qapgs';
 
 interface OverviewDashboardProps {
   profile: UserProfile;
   effectiveRole: UserRole;
+  activeDept: Department;
+  allowedModules: ModuleKey[];
   subjects: Subject[];
   questions: Question[];
   papers: Paper[];
@@ -30,12 +33,14 @@ interface OverviewDashboardProps {
   seeding: boolean;
   onSeedStarterData: () => Promise<void>;
   onMarkNotificationRead: (notifId: string) => Promise<void>;
-  onNavigate: (tab: WorkspaceTab) => void;
+  onNavigate: (tab: ModuleKey) => void;
 }
 
 export function OverviewDashboard({
   profile,
   effectiveRole,
+  activeDept,
+  allowedModules,
   subjects,
   questions,
   papers,
@@ -68,34 +73,51 @@ export function OverviewDashboard({
   });
 
   const unreadNotifications = notifications.filter((n) => !n.isRead);
+  const canGenerate = allowedModules.includes('generate_paper');
+  const canQuestionBank = allowedModules.includes('question_bank');
+  const canSyllabus = allowedModules.includes('syllabus');
+  const canReview = allowedModules.includes('review_approval');
+  const canHistory = allowedModules.includes('paper_history');
+  const canSetup = allowedModules.includes('academic_setup');
 
   return (
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Hindustan College · Department of Information Technology
+            Hindustan College · {activeDept.name} ({activeDept.code})
           </p>
           <h1 className="text-2xl font-bold text-slate-900 mt-1">
             Welcome, {profile.displayName}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Signed in as {roleDef.label} — {roleDef.summary}
+            Viewing as {roleDef.label} in {activeDept.code} — {roleDef.summary}
           </p>
         </div>
 
-        {effectiveRole !== 'exam_cell' && (
+        {canGenerate ? (
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('paper_generator')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => onNavigate('generate_paper')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
             >
               <FilePlus2 className="w-4 h-4" />
-              <span>Generate Paper</span>
+              <span>Generate paper</span>
             </button>
           </div>
-        )}
+        ) : canHistory ? (
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('paper_history')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileCheck2 className="w-4 h-4" />
+              <span>Open approved papers</span>
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {subjects.length === 0 && (effectiveRole === 'admin' || effectiveRole === 'hod') && (
@@ -104,10 +126,10 @@ export function OverviewDashboard({
             <Database className="w-5 h-5 text-blue-900 shrink-0 mt-0.5" />
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Initialize Hindustan IT Department Catalog
+                Initialize Hindustan multi-department catalog
               </h2>
               <p className="text-sm text-slate-600 mt-0.5">
-                Load 3 sample IT subjects (Data Structures, DBMS, Applied ML), 3 standard university exam blueprints, and 14 approved starter questions with answer keys.
+                Load all 5 departments (IT, CS, CM, MA, LN), 16 validated subjects with syllabus codes, per-subject patterns, and starter approved questions.
               </p>
             </div>
           </div>
@@ -117,7 +139,7 @@ export function OverviewDashboard({
             disabled={seeding}
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
-            <span>{seeding ? 'Loading Starter Data...' : 'Load IT Starter Data'}</span>
+            <span>{seeding ? 'Loading catalog...' : 'Load multi-department starter data'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -127,50 +149,50 @@ export function OverviewDashboard({
       {effectiveRole === 'exam_cell' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
-            label="Ready for Print"
+            label="Ready for print"
             value={approvedPapers}
             note="Approved & finalized papers"
           />
           <MetricCard
-            label="Printed / Issued"
+            label="Printed / issued"
             value={printedPapers}
             note="Marked issued by Exam Cell"
           />
           <MetricCard
-            label="Total Paper Downloads"
+            label="Total paper downloads"
             value={papers.reduce((sum, p) => sum + (p.downloadCount || 0), 0)}
-            note="Tracked PDF/DOCX exports"
+            note="Tracked PDF & DOCX exports"
           />
           <MetricCard
-            label="Confidentiality Scope"
-            value="Strict"
+            label="Access scope"
+            value="Approved only"
             note="Drafts & raw bank hidden"
           />
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
-            label="Approved Questions"
+            label="Approved questions"
             value={approvedQuestions}
-            note={`${questions.length} total in bank`}
+            note={`${questions.length} total in ${activeDept.code} (+ LN)`}
           />
           <MetricCard
-            label="Papers Generated"
+            label="Papers generated"
             value={papers.length}
             note={`${approvedPapers + printedPapers} approved or printed`}
           />
           <MetricCard
-            label="Pending Approvals"
+            label="Pending approvals"
             value={pendingQuestions + pendingPapers}
             note={`${pendingQuestions} questions · ${pendingPapers} papers`}
           />
           <MetricCard
-            label="Active IT Subjects"
+            label="Visible subjects"
             value={subjects.length}
             note={
               lowThresholdSubjects.length > 0
-                ? `${lowThresholdSubjects.length} below bank target`
-                : 'All banks healthy'
+                ? `${lowThresholdSubjects.length} need more approved questions`
+                : 'All subject banks healthy'
             }
           />
         </div>
@@ -181,7 +203,7 @@ export function OverviewDashboard({
         <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900">
-              Action Queue & Academic Alerts
+              Action queue & alerts
             </h2>
             <span className="text-xs font-mono text-slate-500 tabular-nums">
               {unreadNotifications.length} unread
@@ -202,15 +224,23 @@ export function OverviewDashboard({
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onNavigate(pendingPapers > 0 ? 'reviews_papers' : 'question_bank')
-                  }
-                  className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
-                >
-                  Open Queue
-                </button>
+                {(canReview || canQuestionBank) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigate(
+                        pendingPapers > 0 && canReview
+                          ? 'review_approval'
+                          : canQuestionBank
+                            ? 'question_bank'
+                            : 'paper_history'
+                      )
+                    }
+                    className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Open queue
+                  </button>
+                )}
               </div>
             )}
 
@@ -223,24 +253,29 @@ export function OverviewDashboard({
                       Returned items with remarks
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {rejectedQuestions} question(s) and {rejectedPapers} paper(s) require correction.
+                      {rejectedQuestions} question(s) and {rejectedPapers} paper(s) need correction.
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() =>
-                    onNavigate(rejectedPapers > 0 ? 'reviews_papers' : 'question_bank')
+                    onNavigate(
+                      rejectedPapers > 0 && canHistory
+                        ? 'paper_history'
+                        : 'question_bank'
+                    )
                   }
                   className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
                 >
-                  Revise Now
+                  Revise now
                 </button>
               </div>
             )}
 
             {effectiveRole !== 'exam_cell' &&
-              lowThresholdSubjects.slice(0, 3).map((sub) => {
+              canQuestionBank &&
+              lowThresholdSubjects.slice(0, 4).map((sub) => {
                 const count = questions.filter(
                   (q) => q.subjectId === sub.id && q.status === 'Approved'
                 ).length;
@@ -256,7 +291,7 @@ export function OverviewDashboard({
                           {sub.code} · {sub.name}
                         </p>
                         <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                          {count} of {sub.minQuestionThreshold} recommended approved questions
+                          {count} of {sub.minQuestionThreshold} approved questions ready ({sub.subjectType})
                         </p>
                       </div>
                     </div>
@@ -265,7 +300,7 @@ export function OverviewDashboard({
                       onClick={() => onNavigate('question_bank')}
                       className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
                     >
-                      Add with AI
+                      Add questions
                     </button>
                   </div>
                 );
@@ -312,7 +347,7 @@ export function OverviewDashboard({
               lowThresholdSubjects.length === 0 &&
               notifications.length === 0 && (
                 <div className="py-8 text-center text-sm text-slate-500">
-                  No pending actions right now. All academic queues are clear.
+                  No pending actions right now. All queues for {activeDept.code} are clear.
                 </div>
               )}
           </div>
@@ -322,42 +357,47 @@ export function OverviewDashboard({
         <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-6">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Quick Educator Shortcuts
+              Quick shortcuts
             </h2>
             <div className="mt-4 space-y-2.5">
-              {effectiveRole !== 'exam_cell' ? (
-                <>
-                  <ShortcutButton
-                    icon={<Sparkles className="w-4 h-4 text-blue-900" />}
-                    title="AI Question & Answer Studio"
-                    subtitle="Draft CO-mapped questions and marking schemes"
-                    onClick={() => onNavigate('question_bank')}
-                  />
-                  <ShortcutButton
-                    icon={<FilePlus2 className="w-4 h-4 text-blue-900" />}
-                    title="Blueprint & Multi-Set Generator"
-                    subtitle="Create Set A / B / C with Unit & Bloom’s balance"
-                    onClick={() => onNavigate('paper_generator')}
-                  />
-                  <ShortcutButton
-                    icon={<BookOpen className="w-4 h-4 text-blue-900" />}
-                    title="Subjects & Syllabus Units"
-                    subtitle="Manage UG/PG courses, units, and CO1–CO5"
-                    onClick={() => onNavigate('department')}
-                  />
-                  <ShortcutButton
-                    icon={<FileCheck2 className="w-4 h-4 text-blue-900" />}
-                    title="Approvals & Paper Repository"
-                    subtitle="Review, approve, or export PDF / DOCX packs"
-                    onClick={() => onNavigate('reviews_papers')}
-                  />
-                </>
-              ) : (
+              {canQuestionBank && (
+                <ShortcutButton
+                  icon={<Sparkles className="w-4 h-4 text-blue-900" />}
+                  title="Question bank & answer keys"
+                  subtitle="Author unique questions with AI Bloom’s & CO tagging"
+                  onClick={() => onNavigate('question_bank')}
+                />
+              )}
+              {canGenerate && (
+                <ShortcutButton
+                  icon={<FilePlus2 className="w-4 h-4 text-blue-900" />}
+                  title="Generate Set A / B / C paper"
+                  subtitle="Disjoint approved questions with Either/Or exam preview"
+                  onClick={() => onNavigate('generate_paper')}
+                />
+              )}
+              {canSyllabus && (
+                <ShortcutButton
+                  icon={<BookOpen className="w-4 h-4 text-blue-900" />}
+                  title="Syllabus & CO mappings"
+                  subtitle="Manage Units 1–5, Course Outcomes, and lock status"
+                  onClick={() => onNavigate('syllabus')}
+                />
+              )}
+              {canSetup && (
+                <ShortcutButton
+                  icon={<Database className="w-4 h-4 text-blue-900" />}
+                  title="Academic setup"
+                  subtitle="Configure departments, subject codes, and syllabus codes"
+                  onClick={() => onNavigate('academic_setup')}
+                />
+              )}
+              {canHistory && (
                 <ShortcutButton
                   icon={<FileCheck2 className="w-4 h-4 text-blue-900" />}
-                  title="Approved Papers & Print Vault"
-                  subtitle="Download secured PDF / DOCX and mark issued"
-                  onClick={() => onNavigate('reviews_papers')}
+                  title={effectiveRole === 'exam_cell' ? 'Approved papers & print vault' : 'Paper history & export'}
+                  subtitle="View, print PDF, or download DOCX packs"
+                  onClick={() => onNavigate('paper_history')}
                 />
               )}
             </div>
@@ -365,7 +405,7 @@ export function OverviewDashboard({
 
           <div className="pt-5 border-t border-slate-200">
             <h3 className="text-xs font-semibold text-slate-900 mb-2.5">
-              Your Active Role Permissions ({roleDef.shortLabel})
+              Active role permissions ({roleDef.shortLabel} · {activeDept.code})
             </h3>
             <ul className="space-y-1.5">
               {roleDef.permissions.map((p) => (

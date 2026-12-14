@@ -20,6 +20,7 @@ import type {
 } from '../types/qapgs';
 
 interface ReviewAndPapersProps {
+  mode: 'review_approval' | 'paper_history';
   profile: UserProfile;
   effectiveRole: UserRole;
   papers: Paper[];
@@ -34,6 +35,7 @@ interface ReviewAndPapersProps {
 }
 
 export function ReviewAndPapers({
+  mode,
   profile,
   effectiveRole,
   papers,
@@ -46,7 +48,9 @@ export function ReviewAndPapers({
   const isExamCell = effectiveRole === 'exam_cell';
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>(
+    mode === 'review_approval' ? 'Submitted' : 'ALL'
+  );
   const [selectedPaperId, setSelectedPaperId] = useState<string>(
     papers[0]?.id || ''
   );
@@ -70,7 +74,8 @@ export function ReviewAndPapers({
     if (
       search.trim() &&
       !p.title.toLowerCase().includes(search.toLowerCase()) &&
-      !p.subjectCode.toLowerCase().includes(search.toLowerCase())
+      !p.subjectCode.toLowerCase().includes(search.toLowerCase()) &&
+      !p.syllabusCode.toLowerCase().includes(search.toLowerCase())
     ) {
       return false;
     }
@@ -86,12 +91,12 @@ export function ReviewAndPapers({
     ? auditLogs.filter((l) => l.entityId === selectedPaper.id)
     : [];
 
-  async function handleDocxExport(mode: 'question_paper' | 'answer_key' | 'combined') {
+  async function handleDocxExport(exportType: 'question_paper' | 'answer_key' | 'combined') {
     if (!selectedPaper) return;
     setExporting(true);
     try {
-      await exportPaperToDocx(selectedPaper, mode);
-      await onTrackDownload(selectedPaper, `DOCX (${mode})`);
+      await exportPaperToDocx(selectedPaper, exportType);
+      await onTrackDownload(selectedPaper, `DOCX (${exportType})`);
     } finally {
       setExporting(false);
     }
@@ -108,16 +113,40 @@ export function ReviewAndPapers({
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            {isExamCell
-              ? 'Approved Papers & Print Vault'
-              : 'Approvals, Paper Repository & Export'}
+            {mode === 'review_approval'
+              ? 'Review & approval'
+              : isExamCell
+                ? 'Approved papers & print vault'
+                : 'Paper history & export'}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            {isExamCell
-              ? 'Download secured PDF / Word question papers and mark official examination sets as printed.'
-              : 'Review submitted papers with answer keys, approve or return with remarks, and export official packs.'}
+            {mode === 'review_approval'
+              ? 'Inspect submitted papers and answer keys, approve or return with remarks, and lock versions.'
+              : isExamCell
+                ? 'View approved papers only, download watermarked PDF/DOCX packs, and mark printed.'
+                : 'Browse generated sets, clone previous papers, or export PDF and Word packs.'}
           </p>
         </div>
+
+        {selectedPaper && (
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() =>
+              handleDocxExport(
+                viewMode === 'paper'
+                  ? 'question_paper'
+                  : viewMode === 'answer_key'
+                    ? 'answer_key'
+                    : 'combined'
+              )
+            }
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-60 shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            <span>{exporting ? 'Exporting...' : 'Download DOCX'}</span>
+          </button>
+        )}
       </div>
 
       {/* Filters */}
@@ -128,7 +157,7 @@ export function ReviewAndPapers({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by subject code, title, or exam..."
+            placeholder="Search by subject code, syllabus code, or title..."
             className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
           />
         </div>
@@ -137,7 +166,7 @@ export function ReviewAndPapers({
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
         >
-          <option value="ALL">All Visible Statuses</option>
+          <option value="ALL">All visible statuses</option>
           {!isExamCell && <option value="Draft">Draft</option>}
           {!isExamCell && <option value="Submitted">Submitted</option>}
           {!isExamCell && <option value="Rejected">Rejected</option>}
@@ -152,12 +181,12 @@ export function ReviewAndPapers({
         <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
             <span>{visiblePapers.length} paper(s)</span>
-            <span className="font-mono">Repository</span>
+            <span className="font-mono">{mode === 'review_approval' ? 'Queue' : 'Repository'}</span>
           </div>
           <div className="divide-y divide-slate-100 max-h-[650px] overflow-y-auto">
             {visiblePapers.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
-                No papers available in this view.
+                No papers match this filter. Switch the status filter to “All visible statuses” to inspect all records.
               </div>
             ) : (
               visiblePapers.map((p) => {
@@ -176,7 +205,7 @@ export function ReviewAndPapers({
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-mono font-semibold text-blue-900">
-                        {p.subjectCode} · {p.setCode} · v{p.version}
+                        {p.subjectCode} ({p.deptCode}) · {p.setCode} · v{p.version}
                       </span>
                       <PaperStatusText status={p.status} />
                     </div>
@@ -184,7 +213,7 @@ export function ReviewAndPapers({
                       {p.subjectName}
                     </p>
                     <p className="text-xs text-slate-500 mt-1 tabular-nums">
-                      {p.examType} · {p.maxMarks}M · {p.createdByName} · {p.downloadCount} exports
+                      {p.examType} · {p.maxMarks}M · {p.downloadCount} exports
                     </p>
                   </button>
                 );
@@ -193,23 +222,22 @@ export function ReviewAndPapers({
           </div>
         </div>
 
-        {/* Right Preview, Review & Export */}
+        {/* Right Preview & Actions */}
         <div className="lg:col-span-8 space-y-5">
           {!selectedPaper ? (
             <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
-              Select a paper from the repository to inspect, review, or export.
+              Select a paper from the list to inspect, review, print, or export.
             </div>
           ) : (
             <>
-              {/* Action & Export Toolbar */}
               <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                     {(
                       [
-                        { id: 'paper', label: 'Question Paper' },
-                        { id: 'answer_key', label: 'Answer Key' },
-                        { id: 'combined', label: 'Examiner Pack' },
+                        { id: 'paper', label: 'Question paper' },
+                        { id: 'answer_key', label: 'Answer key' },
+                        { id: 'combined', label: 'Examiner pack' },
                       ] as const
                     ).map((m) => (
                       <button
@@ -227,14 +255,14 @@ export function ReviewAndPapers({
                     ))}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 mr-2 cursor-pointer">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={showWatermark}
                         onChange={(e) => setShowWatermark(e.target.checked)}
                       />
-                      <span>Confidential Header</span>
+                      <span>Confidential header</span>
                     </label>
                     <button
                       type="button"
@@ -244,34 +272,16 @@ export function ReviewAndPapers({
                       <Printer className="w-3.5 h-3.5" />
                       <span>Print / PDF</span>
                     </button>
-                    <button
-                      type="button"
-                      disabled={exporting}
-                      onClick={() =>
-                        handleDocxExport(
-                          viewMode === 'paper'
-                            ? 'question_paper'
-                            : viewMode === 'answer_key'
-                              ? 'answer_key'
-                              : 'combined'
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-60"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{exporting ? 'Exporting...' : 'Download DOCX'}</span>
-                    </button>
                   </div>
                 </div>
 
                 {selectedPaper.reviewRemarks && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                    <span className="font-semibold">Scrutiny Remarks: </span>
+                    <span className="font-semibold">Scrutiny remarks: </span>
                     {selectedPaper.reviewRemarks}
                   </div>
                 )}
 
-                {/* Workflow Controls */}
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
                   {!isExamCell && (
                     <button
@@ -280,7 +290,7 @@ export function ReviewAndPapers({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Clone to New Draft</span>
+                      <span>Clone to draft</span>
                     </button>
                   )}
 
@@ -300,70 +310,69 @@ export function ReviewAndPapers({
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        <span>Submit for Approval</span>
+                        <span>Submit for approval</span>
                       </button>
                     )}
 
-                  {isReviewer &&
-                    selectedPaper.status !== 'Printed' && (
-                      <div className="w-full pt-2 flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          value={remarks}
-                          onChange={(e) => setRemarks(e.target.value)}
-                          placeholder="Add approval note or rejection remarks..."
-                          className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
-                        />
-                        <div className="flex items-center gap-2 shrink-0">
-                          {selectedPaper.status !== 'Approved' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onReviewPaper(
-                                  selectedPaper,
-                                  'Approved',
-                                  remarks || 'Approved by HOD for examination.'
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Approve</span>
-                            </button>
-                          )}
-                          {selectedPaper.status === 'Approved' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onReviewPaper(
-                                  selectedPaper,
-                                  'Finalized',
-                                  remarks || 'Locked and released to Exam Cell.'
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800"
-                            >
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Finalize & Lock</span>
-                            </button>
-                          )}
+                  {isReviewer && selectedPaper.status !== 'Printed' && (
+                    <div className="w-full pt-2 flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={remarks}
+                        onChange={(e) => setRemarks(e.target.value)}
+                        placeholder="Add approval note or rejection remarks..."
+                        className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        {selectedPaper.status !== 'Approved' && (
                           <button
                             type="button"
                             onClick={() =>
                               onReviewPaper(
                                 selectedPaper,
-                                'Rejected',
-                                remarks || 'Returned for question revision.'
+                                'Approved',
+                                remarks || 'Approved by HOD for examination.'
                               )
                             }
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
                           >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>Reject</span>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Approve</span>
                           </button>
-                        </div>
+                        )}
+                        {selectedPaper.status === 'Approved' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReviewPaper(
+                                selectedPaper,
+                                'Finalized',
+                                remarks || 'Locked and released to Exam Cell.'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>Finalize & lock</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onReviewPaper(
+                              selectedPaper,
+                              'Rejected',
+                              remarks || 'Returned for question revision.'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
                       </div>
-                    )}
+                    </div>
+                  )}
 
                   {(isExamCell || effectiveRole === 'admin') &&
                     (selectedPaper.status === 'Approved' ||
@@ -380,13 +389,13 @@ export function ReviewAndPapers({
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600 ml-auto"
                       >
                         <FileText className="w-3.5 h-3.5" />
-                        <span>Mark as Printed / Issued</span>
+                        <span>Mark as printed / issued</span>
                       </button>
                     )}
                 </div>
               </div>
 
-              {/* Printable A4 Exam Sheet */}
+              {/* Printable Sheet */}
               <div className="print-sheet bg-white border border-slate-200 rounded-xl p-8 space-y-6">
                 {showWatermark && (
                   <div className="text-center text-xs font-mono tracking-widest text-slate-400 border-b border-dashed border-slate-200 pb-2">
@@ -401,7 +410,7 @@ export function ReviewAndPapers({
                     </div>
                   </div>
                   <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">
-                    Hindustan College · Department of Information Technology
+                    Hindustan College · Department {selectedPaper.deptCode}
                   </h2>
                   <p className="text-xs font-semibold text-slate-700">
                     {selectedPaper.examType} Examination — {selectedPaper.examMonthYear} ({selectedPaper.setCode})
@@ -411,7 +420,7 @@ export function ReviewAndPapers({
                       <span className="font-semibold">Course:</span> {selectedPaper.subjectCode} — {selectedPaper.subjectName}
                     </p>
                     <p>
-                      <span className="font-semibold">Programme:</span> {selectedPaper.degree} · Sem {selectedPaper.semester} ({selectedPaper.regulation})
+                      <span className="font-semibold">Syllabus:</span> {selectedPaper.syllabusCode} · Sem {selectedPaper.semester}
                     </p>
                     <p>
                       <span className="font-semibold">Duration:</span> {selectedPaper.duration}
@@ -427,7 +436,7 @@ export function ReviewAndPapers({
                     {selectedPaper.instructions.length > 0 && (
                       <div className="text-xs text-slate-700 space-y-1">
                         <p className="font-semibold text-slate-900">
-                          Instructions to Candidates:
+                          Instructions to candidates:
                         </p>
                         <ul className="list-disc pl-5 space-y-0.5">
                           {selectedPaper.instructions.map((ins, i) => (
@@ -456,14 +465,24 @@ export function ReviewAndPapers({
                                 </p>
                               )}
                               <div className="flex items-start justify-between gap-4 text-sm text-slate-900">
-                                <p className="leading-relaxed">
+                                <div className="leading-relaxed">
                                   <span className="font-mono font-semibold mr-2">
                                     {q.subLabel
                                       ? `${q.questionNo}(${q.subLabel})`
                                       : `${q.questionNo}.`}
                                   </span>
-                                  {q.questionText}
-                                </p>
+                                  <span>{q.questionText}</span>
+                                  {q.mcqOptions && q.mcqOptions.length > 0 && (
+                                    <p className="text-xs text-slate-700 mt-1 pl-6">
+                                      {q.mcqOptions
+                                        .map(
+                                          (opt, oi) =>
+                                            `(${String.fromCharCode(65 + oi)}) ${opt}`
+                                        )
+                                        .join('   ')}
+                                    </p>
+                                  )}
+                                </div>
                                 <span className="font-mono text-xs text-slate-500 whitespace-nowrap shrink-0">
                                   [{q.coCode} · {q.bloomLevel} · {q.marks}M]
                                 </span>
@@ -509,11 +528,10 @@ export function ReviewAndPapers({
                 )}
               </div>
 
-              {/* Paper Audit Trail */}
               {!isExamCell && paperLogs.length > 0 && (
                 <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                   <h3 className="text-sm font-semibold text-slate-900">
-                    Paper Audit Trail
+                    Paper audit trail
                   </h3>
                   <div className="divide-y divide-slate-100">
                     {paperLogs.map((log) => (
@@ -522,9 +540,7 @@ export function ReviewAndPapers({
                         className="py-2 flex items-center justify-between gap-4 text-xs"
                       >
                         <div>
-                          <span className="font-medium text-slate-900">
-                            {log.action}
-                          </span>
+                          <span className="font-medium text-slate-900">{log.action}</span>
                           <span className="text-slate-500"> · {log.remarks}</span>
                         </div>
                         <span className="font-mono text-slate-500 shrink-0">

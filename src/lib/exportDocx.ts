@@ -24,11 +24,20 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+const DEPT_NAMES: Record<string, string> = {
+  IT: 'Department of Information Technology',
+  CS: 'Department of Computer Science',
+  CM: 'Department of Commerce',
+  MA: 'Department of Mathematics',
+  LN: 'Department of Languages (Common)',
+};
+
 export async function exportPaperToDocx(
   paper: Paper,
   mode: 'question_paper' | 'answer_key' | 'combined'
 ): Promise<void> {
   const children: Array<Paragraph | Table> = [];
+  const deptLabel = DEPT_NAMES[paper.deptCode] || `Department of ${paper.deptCode}`;
 
   children.push(
     new Paragraph({
@@ -45,7 +54,7 @@ export async function exportPaperToDocx(
       alignment: AlignmentType.CENTER,
       children: [
         new TextRun({
-          text: 'Department of Information Technology',
+          text: `${deptLabel} (${paper.syllabusCode || paper.subjectCode})`,
           bold: true,
           size: 22,
         }),

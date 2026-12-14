@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
-  FileCheck2,
+  Building2,
+  ClipboardCheck,
   FilePlus2,
   FolderKanban,
+  History,
   LayoutDashboard,
   LogOut,
   Menu,
   RotateCcw,
+  Shield,
+  Sliders,
   X,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
@@ -28,16 +32,20 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { AcademicSetup } from './components/AcademicSetup';
 import { AnalyticsAndStaff } from './components/AnalyticsAndStaff';
 import { DepartmentSetup } from './components/DepartmentSetup';
 import { LoginScreen } from './components/LoginScreen';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { PaperGeneratorStudio } from './components/PaperGeneratorStudio';
+import { PaperPatternsStudio } from './components/PaperPatternsStudio';
 import { QuestionBankStudio } from './components/QuestionBankStudio';
 import { ReviewAndPapers } from './components/ReviewAndPapers';
 import {
   authenticateDemoCredential,
+  buildDefaultPatternForSubject,
   DEMO_ACCOUNTS,
+  DEPARTMENTS,
   loadDemoState,
   resetDemoState,
   saveDemoState,
@@ -53,14 +61,25 @@ import {
   OperationType,
   testConnection,
 } from './lib/firebase';
-import { canAccessTab, ROLE_DEFINITIONS, TAB_LABELS } from './lib/rbac';
+import {
+  DEFAULT_PERMISSION_MATRIX,
+  getAllowedModules,
+  hasModulePermission,
+  isSubjectVisibleToUser,
+  MODULE_META,
+  normalizeQuestionText,
+  ROLE_DEFINITIONS,
+} from './lib/rbac';
 import { seedHindustanItStarterData } from './lib/seedData';
 import type {
   AuditLog,
   Blueprint,
   CourseOutcome,
+  Department,
+  ModuleKey,
   NotificationItem,
   Paper,
+  PermissionMatrix,
   Question,
   Subject,
   SyllabusUnit,
@@ -70,37 +89,51 @@ import type {
 } from './types/qapgs';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'muthaiya.cbe@gmail.com';
-const DEMO_UID_STORAGE_KEY = 'hindustan_it_qapgs_demo_uid';
+const DEMO_UID_STORAGE_KEY = 'hindustan_qapgs_demo_uid_v2';
+const DEMO_DEPT_STORAGE_KEY = 'hindustan_qapgs_demo_dept_v2';
+const DEMO_SIGNED_OUT_KEY = 'hindustan_qapgs_signed_out_v2';
 
-const TAB_ICONS: Record<WorkspaceTab, React.ReactNode> = {
-  overview: <LayoutDashboard className="w-4 h-4" />,
-  department: <BookOpen className="w-4 h-4" />,
+const TAB_ICONS: Record<ModuleKey, React.ReactNode> = {
+  dashboard: <LayoutDashboard className="w-4 h-4" />,
+  academic_setup: <Building2 className="w-4 h-4" />,
+  syllabus: <BookOpen className="w-4 h-4" />,
   question_bank: <FolderKanban className="w-4 h-4" />,
-  paper_generator: <FilePlus2 className="w-4 h-4" />,
-  reviews_papers: <FileCheck2 className="w-4 h-4" />,
-  analytics_admin: <BarChart3 className="w-4 h-4" />,
+  paper_patterns: <Sliders className="w-4 h-4" />,
+  generate_paper: <FilePlus2 className="w-4 h-4" />,
+  review_approval: <ClipboardCheck className="w-4 h-4" />,
+  paper_history: <History className="w-4 h-4" />,
+  reports: <BarChart3 className="w-4 h-4" />,
+  roles_permissions: <Shield className="w-4 h-4" />,
 };
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const isLocked = failedAttempts >= 5;
 
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [demoStore, setDemoStore] = useState<DemoStoreState | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
+  const [activeDeptCode, setActiveDeptCode] = useState<string>('IT');
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [questions, setQuestions] = useState<Question[]>([]);
-  const [blueprints, setBlueprints] = useState<Blueprint[]>([]);
-  const [papers, setPapers] = useState<Paper[]>([]);
+  const [departments, setDepartments] = useState<Department[]>(DEPARTMENTS);
+  const [permissionMatrix, setPermissionMatrix] = useState<PermissionMatrix>(
+    DEFAULT_PERMISSION_MATRIX
+  );
+  const [allSubjects, setAllSubjects] = useState<Subject[]>([]);
+  const [allQuestions, setAllQuestions] = useState<Question[]>([]);
+  const [allBlueprints, setAllBlueprints] = useState<Blueprint[]>([]);
+  const [allPapers, setAllPapers] = useState<Paper[]>([]);
   const [staffList, setStaffList] = useState<UserProfile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -114,64 +147,25 @@ export default function App() {
     testConnection();
   }, []);
 
-  const syncVisibleDemoData = useCallback(
+  const syncFromDemoStore = useCallback(
     (store: DemoStoreState, userProf: UserProfile) => {
-      const role = userProf.role;
-      const visibleNotifs = store.notifications.filter(
-        (n) =>
-          role === 'admin' ||
-          n.targetRole === 'all' ||
-          n.targetRole === role ||
-          n.recipientUid === userProf.uid
-      );
-      setNotifications(visibleNotifs);
-
-      if (role === 'exam_cell') {
-        setSubjects([]);
-        setQuestions([]);
-        setBlueprints([]);
-        setPapers(
-          store.papers.filter(
-            (p) =>
-              p.status === 'Approved' ||
-              p.status === 'Finalized' ||
-              p.status === 'Printed'
-          )
-        );
-        setStaffList([]);
-        setAuditLogs([]);
-        return;
-      }
-
-      if (role === 'admin' || role === 'hod') {
-        setSubjects(store.subjects);
-        setQuestions(store.questions);
-        setBlueprints(store.blueprints);
-        setPapers(store.papers);
-        setStaffList(store.staffList);
-        setAuditLogs(store.auditLogs);
-        return;
-      }
-
-      // Faculty scoped view
-      const assignedSubs = store.subjects.filter((s) =>
-        s.assignedFacultyIds.includes(userProf.uid)
-      );
-      const assignedSubIds = new Set(assignedSubs.map((s) => s.id));
-      setSubjects(assignedSubs);
-      setBlueprints(store.blueprints);
-      setQuestions(
-        store.questions.filter(
-          (q) => q.createdBy === userProf.uid || assignedSubIds.has(q.subjectId)
+      setDepartments(store.departments);
+      setPermissionMatrix(store.permissionMatrix);
+      setAllSubjects(store.subjects);
+      setAllQuestions(store.questions);
+      setAllBlueprints(store.blueprints);
+      setAllPapers(store.papers);
+      setStaffList(store.staffList);
+      setAuditLogs(store.auditLogs);
+      setNotifications(
+        store.notifications.filter(
+          (n) =>
+            userProf.role === 'admin' ||
+            n.targetRole === 'all' ||
+            n.targetRole === userProf.role ||
+            n.recipientUid === userProf.uid
         )
       );
-      setPapers(
-        store.papers.filter(
-          (p) => p.createdBy === userProf.uid || assignedSubIds.has(p.subjectId)
-        )
-      );
-      setStaffList([]);
-      setAuditLogs([]);
     },
     []
   );
@@ -185,14 +179,14 @@ export default function App() {
         const latestProf =
           nextStore.staffList.find((s) => s.uid === targetProf.uid) || targetProf;
         setProfile(latestProf);
-        syncVisibleDemoData(nextStore, latestProf);
+        syncFromDemoStore(nextStore, latestProf);
       }
     },
-    [profile, syncVisibleDemoData]
+    [profile, syncFromDemoStore]
   );
 
   const enterDemoSession = useCallback(
-    (account: DemoAccount) => {
+    (account: DemoAccount, preferredDeptCode?: string) => {
       const store = loadDemoState();
       const matchedStaff = store.staffList.find((s) => s.uid === account.uid) || {
         uid: account.uid,
@@ -200,20 +194,31 @@ export default function App() {
         email: account.email,
         role: account.role,
         designation: account.designation,
-        department: 'Information Technology',
+        departmentCode: account.departmentCode,
+        department: account.department,
         assignedSubjectIds: account.assignedSubjectIds,
         status: 'active',
       };
+      const dept =
+        preferredDeptCode ||
+        localStorage.getItem(DEMO_DEPT_STORAGE_KEY) ||
+        matchedStaff.departmentCode ||
+        'IT';
+
+      sessionStorage.removeItem(DEMO_SIGNED_OUT_KEY);
       localStorage.setItem(DEMO_UID_STORAGE_KEY, account.uid);
+      localStorage.setItem(DEMO_DEPT_STORAGE_KEY, dept);
+
       setIsDemoMode(true);
       setDemoStore(store);
       setProfile(matchedStaff);
       setPreviewRole(null);
+      setActiveDeptCode(dept);
       setAuthError(null);
-      setActiveTab('overview');
-      syncVisibleDemoData(store, matchedStaff);
+      setFailedAttempts(0);
+      syncFromDemoStore(store, matchedStaff);
     },
-    [syncVisibleDemoData]
+    [syncFromDemoStore]
   );
 
   const loadWorkspaceData = useCallback(async (userProf: UserProfile) => {
@@ -244,10 +249,10 @@ export default function App() {
               limit(80)
             )
           );
-          setPapers(papersSnap.docs.map((d) => d.data() as Paper));
-          setSubjects([]);
-          setQuestions([]);
-          setBlueprints([]);
+          setAllPapers(papersSnap.docs.map((d) => d.data() as Paper));
+          setAllSubjects([]);
+          setAllQuestions([]);
+          setAllBlueprints([]);
           setStaffList([]);
           setAuditLogs([]);
         } catch (err) {
@@ -259,23 +264,23 @@ export default function App() {
       if (role === 'admin' || role === 'hod') {
         try {
           const [subSnap, qSnap, bpSnap, pSnap, uSnap, logSnap] = await Promise.all([
-            getDocs(query(collection(db, 'subjects'), limit(80))),
-            getDocs(query(collection(db, 'questions'), limit(200))),
-            getDocs(query(collection(db, 'blueprints'), limit(50))),
-            getDocs(query(collection(db, 'papers'), limit(100))),
-            getDocs(query(collection(db, 'users'), limit(100))),
+            getDocs(query(collection(db, 'subjects'), limit(120))),
+            getDocs(query(collection(db, 'questions'), limit(350))),
+            getDocs(query(collection(db, 'blueprints'), limit(120))),
+            getDocs(query(collection(db, 'papers'), limit(120))),
+            getDocs(query(collection(db, 'users'), limit(120))),
             getDocs(
               query(
                 collection(db, 'auditLogs'),
                 orderBy('timestamp', 'desc'),
-                limit(60)
+                limit(80)
               )
             ),
           ]);
-          setSubjects(subSnap.docs.map((d) => d.data() as Subject));
-          setQuestions(qSnap.docs.map((d) => d.data() as Question));
-          setBlueprints(bpSnap.docs.map((d) => d.data() as Blueprint));
-          setPapers(pSnap.docs.map((d) => d.data() as Paper));
+          setAllSubjects(subSnap.docs.map((d) => d.data() as Subject));
+          setAllQuestions(qSnap.docs.map((d) => d.data() as Question));
+          setAllBlueprints(bpSnap.docs.map((d) => d.data() as Blueprint));
+          setAllPapers(pSnap.docs.map((d) => d.data() as Paper));
           setStaffList(uSnap.docs.map((d) => d.data() as UserProfile));
           setAuditLogs(logSnap.docs.map((d) => d.data() as AuditLog));
         } catch (err) {
@@ -288,15 +293,15 @@ export default function App() {
               query(
                 collection(db, 'subjects'),
                 where('assignedFacultyIds', 'array-contains', userProf.uid),
-                limit(30)
+                limit(40)
               )
             ),
-            getDocs(query(collection(db, 'blueprints'), limit(40))),
+            getDocs(query(collection(db, 'blueprints'), limit(60))),
             getDocs(
               query(
                 collection(db, 'questions'),
                 where('createdBy', '==', userProf.uid),
-                limit(150)
+                limit(200)
               )
             ),
             getDocs(
@@ -307,10 +312,10 @@ export default function App() {
               )
             ),
           ]);
-          setSubjects(subSnap.docs.map((d) => d.data() as Subject));
-          setBlueprints(bpSnap.docs.map((d) => d.data() as Blueprint));
-          setQuestions(myQSnap.docs.map((d) => d.data() as Question));
-          setPapers(myPSnap.docs.map((d) => d.data() as Paper));
+          setAllSubjects(subSnap.docs.map((d) => d.data() as Subject));
+          setAllBlueprints(bpSnap.docs.map((d) => d.data() as Blueprint));
+          setAllQuestions(myQSnap.docs.map((d) => d.data() as Question));
+          setAllPapers(myPSnap.docs.map((d) => d.data() as Paper));
           setStaffList([]);
           setAuditLogs([]);
         } catch (err) {
@@ -324,10 +329,12 @@ export default function App() {
 
   useEffect(() => {
     const savedDemoUid = localStorage.getItem(DEMO_UID_STORAGE_KEY);
+    const savedDept = localStorage.getItem(DEMO_DEPT_STORAGE_KEY) || 'IT';
+
     if (savedDemoUid) {
       const demoAcc = DEMO_ACCOUNTS.find((a) => a.uid === savedDemoUid);
       if (demoAcc) {
-        enterDemoSession(demoAcc);
+        enterDemoSession(demoAcc, savedDept);
         setAuthReady(true);
       }
     }
@@ -341,6 +348,7 @@ export default function App() {
         return;
       }
 
+      sessionStorage.removeItem(DEMO_SIGNED_OUT_KEY);
       localStorage.removeItem(DEMO_UID_STORAGE_KEY);
       setIsDemoMode(false);
       setDemoStore(null);
@@ -359,6 +367,7 @@ export default function App() {
             role: initialRole,
             designation:
               initialRole === 'admin' ? 'QAPGS Coordinator' : 'Assistant Professor',
+            departmentCode: 'IT',
             department: 'Information Technology',
             assignedSubjectIds: [],
             status: 'active',
@@ -373,6 +382,7 @@ export default function App() {
 
         const loadedProfile = snap.data() as UserProfile;
         setProfile(loadedProfile);
+        setActiveDeptCode(loadedProfile.departmentCode || 'IT');
         setAuthReady(true);
         await loadWorkspaceData(loadedProfile);
       } catch (err) {
@@ -384,25 +394,36 @@ export default function App() {
     return unsub;
   }, [enterDemoSession, loadWorkspaceData]);
 
-  function handleDemoLogin(identifier: string, password: string) {
+  function handleDemoLogin(identifier: string, password: string, deptCode?: string) {
+    if (isLocked) return;
+    setLogoutNotice(null);
     const matched = authenticateDemoCredential(identifier, password);
     if (!matched) {
+      const nextFails = failedAttempts + 1;
+      setFailedAttempts(nextFails);
       setAuthError(
-        'Invalid demo credentials. Try admin@hindustan.edu, hod@hindustan.edu, faculty@hindustan.edu, or examcell@hindustan.edu with password "demo123".'
+        nextFails >= 5
+          ? 'Account temporarily locked after 5 failed login attempts.'
+          : `Invalid credentials (${nextFails}/5 attempts). Try admin@hindustan.edu, hod@hindustan.edu, faculty@hindustan.edu, or examcell@hindustan.edu with password "demo123".`
       );
       return;
     }
-    enterDemoSession(matched);
+    setActiveTab('dashboard');
+    enterDemoSession(matched, deptCode || matched.departmentCode);
   }
 
-  function handleQuickDemoLogin(account: DemoAccount) {
-    enterDemoSession(account);
+  function handleQuickDemoLogin(account: DemoAccount, deptCode?: string) {
+    setLogoutNotice(null);
+    setActiveTab('dashboard');
+    enterDemoSession(account, deptCode || account.departmentCode);
   }
 
   async function handleGoogleSignIn() {
     setSigningIn(true);
     setAuthError(null);
+    setLogoutNotice(null);
     try {
+      sessionStorage.removeItem(DEMO_SIGNED_OUT_KEY);
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       setAuthError(
@@ -414,25 +435,48 @@ export default function App() {
   }
 
   async function handleSignOut() {
+    sessionStorage.setItem(DEMO_SIGNED_OUT_KEY, '1');
+    localStorage.removeItem(DEMO_UID_STORAGE_KEY);
+    setAuthError(null);
+    setLogoutNotice('You have logged out. Sign in below to continue.');
     if (isDemoMode) {
-      localStorage.removeItem(DEMO_UID_STORAGE_KEY);
       setIsDemoMode(false);
       setDemoStore(null);
       setProfile(null);
       setPreviewRole(null);
-      setActiveTab('overview');
+      setActiveTab('dashboard');
       return;
     }
     await signOut(auth);
     setProfile(null);
     setPreviewRole(null);
-    setActiveTab('overview');
+    setActiveTab('dashboard');
   }
 
   function handleResetDemo() {
     if (!isDemoMode || !profile) return;
     const fresh = resetDemoState();
+    setActiveDeptCode('IT');
+    localStorage.setItem(DEMO_DEPT_STORAGE_KEY, 'IT');
     commitDemoStore(fresh, profile);
+  }
+
+  function handleSwitchRole(nextRole: UserRole) {
+    if (isDemoMode) {
+      const acc = DEMO_ACCOUNTS.find((a) => a.role === nextRole);
+      if (acc) {
+        enterDemoSession(acc, activeDeptCode);
+      }
+      return;
+    }
+    if (profile?.role === 'admin') {
+      setPreviewRole(nextRole === 'admin' ? null : nextRole);
+    }
+  }
+
+  function handleSwitchDept(nextDeptCode: string) {
+    setActiveDeptCode(nextDeptCode);
+    localStorage.setItem(DEMO_DEPT_STORAGE_KEY, nextDeptCode);
   }
 
   async function appendAuditLog(
@@ -440,13 +484,16 @@ export default function App() {
     entityId: string,
     entityTitle: string,
     action: string,
-    remarks: string
+    remarks: string,
+    deptCodeOverride?: string
   ) {
     if (!profile) return;
     const id = generateDocId('log');
+    const deptCode = deptCodeOverride || activeDeptCode || profile.departmentCode || 'IT';
     if (isDemoMode && demoStore) {
       const logItem: AuditLog = {
         id,
+        deptCode,
         entityType,
         entityId,
         entityTitle: entityTitle.slice(0, 190),
@@ -466,6 +513,7 @@ export default function App() {
     try {
       await setDoc(doc(db, 'auditLogs', id), {
         id,
+        deptCode,
         entityType,
         entityId,
         entityTitle: entityTitle.slice(0, 190),
@@ -486,13 +534,16 @@ export default function App() {
     title: string,
     message: string,
     category: NotificationItem['category'],
-    relatedId?: string
+    relatedId?: string,
+    deptCodeOverride?: string
   ) {
     if (!profile) return;
     const id = generateDocId('notif');
+    const deptCode = deptCodeOverride || activeDeptCode || 'IT';
     if (isDemoMode && demoStore) {
       const nItem: NotificationItem = {
         id,
+        deptCode,
         recipientUid: '',
         targetRole,
         title: title.slice(0, 150),
@@ -512,6 +563,7 @@ export default function App() {
     try {
       await setDoc(doc(db, 'notifications', id), {
         id,
+        deptCode,
         recipientUid: '',
         targetRole,
         title: title.slice(0, 150),
@@ -539,9 +591,9 @@ export default function App() {
       await appendAuditLog(
         'subject',
         'starter_catalog',
-        'Hindustan IT Starter Catalog',
+        'Hindustan Multi-Department Catalog',
         'Initialized Starter Data',
-        'Seeded 3 IT subjects, 3 blueprints, and 14 approved questions.'
+        'Seeded 16 subjects across IT, CS, CM, MA, and LN along with default patterns and unique questions.'
       );
       await loadWorkspaceData(profile);
     } finally {
@@ -570,56 +622,157 @@ export default function App() {
     }
   }
 
+  async function handleSaveDepartment(dept: Department, isNew: boolean) {
+    if (!profile) return;
+    const cleanDept: Department = {
+      ...dept,
+      code: dept.code.trim().toUpperCase(),
+      name: dept.name.trim(),
+    };
+    if (isDemoMode && demoStore) {
+      const nextDepts = isNew
+        ? [...demoStore.departments, cleanDept]
+        : demoStore.departments.map((d) =>
+            d.code === cleanDept.code ? cleanDept : d
+          );
+      const nextLog: AuditLog = {
+        id: generateDocId('log'),
+        deptCode: cleanDept.code,
+        entityType: 'subject',
+        entityId: cleanDept.code,
+        entityTitle: `${cleanDept.code} — ${cleanDept.name}`,
+        action: isNew ? 'Department Added' : 'Department Updated',
+        remarks: `Status: ${cleanDept.status}${cleanDept.isCommonLanguage ? ' (Shared Languages)' : ''}`,
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        actorRole: profile.role,
+      };
+      commitDemoStore({
+        ...demoStore,
+        departments: nextDepts,
+        auditLogs: [nextLog, ...demoStore.auditLogs],
+      });
+      return;
+    }
+
+    setDepartments((prev) =>
+      isNew
+        ? [...prev, cleanDept]
+        : prev.map((d) => (d.code === cleanDept.code ? cleanDept : d))
+    );
+    await appendAuditLog(
+      'subject',
+      cleanDept.code,
+      `${cleanDept.code} — ${cleanDept.name}`,
+      isNew ? 'Department Added' : 'Department Updated',
+      `Status: ${cleanDept.status}`,
+      cleanDept.code
+    );
+  }
+
   async function handleSaveSubject(
     sub: Omit<Subject, 'createdAt' | 'updatedAt'>,
     isNew: boolean
   ) {
     if (!profile) return;
+    const normalizedSub: Omit<Subject, 'createdAt' | 'updatedAt'> = {
+      ...sub,
+      deptCode: sub.deptCode.toUpperCase(),
+      code: sub.code.toUpperCase(),
+      isCommonLanguage: sub.deptCode.toUpperCase() === 'LN' || Boolean(sub.isCommonLanguage),
+    };
+
     if (isDemoMode && demoStore) {
       const nextSubjects = isNew
-        ? [...demoStore.subjects, sub]
-        : demoStore.subjects.map((s) => (s.id === sub.id ? sub : s));
-      commitDemoStore({ ...demoStore, subjects: nextSubjects });
+        ? [...demoStore.subjects, normalizedSub]
+        : demoStore.subjects.map((s) =>
+            s.id === normalizedSub.id ? normalizedSub : s
+          );
+
+      const defaultBp = isNew
+        ? buildDefaultPatternForSubject(
+            normalizedSub,
+            profile.uid,
+            profile.displayName
+          )
+        : null;
+      const nextBlueprints = defaultBp
+        ? [...demoStore.blueprints, defaultBp]
+        : demoStore.blueprints;
+
+      const nextLog: AuditLog = {
+        id: generateDocId('log'),
+        deptCode: normalizedSub.deptCode,
+        entityType: 'subject',
+        entityId: normalizedSub.id,
+        entityTitle: `${normalizedSub.code} ${normalizedSub.name}`,
+        action: isNew ? 'Subject Created' : 'Subject Updated',
+        remarks: `${normalizedSub.syllabusCode} · ${normalizedSub.subjectType} · Sem ${normalizedSub.semester}`,
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        actorRole: profile.role,
+      };
+
+      commitDemoStore({
+        ...demoStore,
+        subjects: nextSubjects,
+        blueprints: nextBlueprints,
+        auditLogs: [nextLog, ...demoStore.auditLogs],
+      });
       return;
     }
 
     try {
       if (isNew) {
-        await setDoc(doc(db, 'subjects', sub.id), {
-          ...sub,
+        await setDoc(doc(db, 'subjects', normalizedSub.id), {
+          ...normalizedSub,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        const defaultBp = buildDefaultPatternForSubject(
+          normalizedSub,
+          profile.uid,
+          profile.displayName
+        );
+        await setDoc(doc(db, 'blueprints', defaultBp.id), {
+          ...defaultBp,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         await appendAuditLog(
           'subject',
-          sub.id,
-          `${sub.code} ${sub.name}`,
+          normalizedSub.id,
+          `${normalizedSub.code} ${normalizedSub.name}`,
           'Subject Created',
-          `${sub.degree} Sem ${sub.semester}`
+          `${normalizedSub.syllabusCode} · ${normalizedSub.subjectType}`,
+          normalizedSub.deptCode
         );
       } else {
-        await updateDoc(doc(db, 'subjects', sub.id), {
-          code: sub.code,
-          name: sub.name,
-          programme: sub.programme,
-          degree: sub.degree,
-          semester: sub.semester,
-          regulation: sub.regulation,
-          credits: sub.credits,
-          subjectType: sub.subjectType,
-          academicYear: sub.academicYear,
-          assignedFacultyIds: sub.assignedFacultyIds,
-          syllabusLocked: sub.syllabusLocked,
-          courseOutcomes: sub.courseOutcomes,
-          units: sub.units,
-          minQuestionThreshold: sub.minQuestionThreshold,
-          status: sub.status,
+        await updateDoc(doc(db, 'subjects', normalizedSub.id), {
+          deptCode: normalizedSub.deptCode,
+          code: normalizedSub.code,
+          syllabusCode: normalizedSub.syllabusCode,
+          name: normalizedSub.name,
+          programme: normalizedSub.programme,
+          degree: normalizedSub.degree,
+          semester: normalizedSub.semester,
+          regulation: normalizedSub.regulation,
+          credits: normalizedSub.credits,
+          subjectType: normalizedSub.subjectType,
+          isCommonLanguage: Boolean(normalizedSub.isCommonLanguage),
+          academicYear: normalizedSub.academicYear,
+          assignedFacultyIds: normalizedSub.assignedFacultyIds,
+          syllabusLocked: normalizedSub.syllabusLocked,
+          courseOutcomes: normalizedSub.courseOutcomes,
+          units: normalizedSub.units,
+          minQuestionThreshold: normalizedSub.minQuestionThreshold,
+          status: normalizedSub.status,
           updatedAt: serverTimestamp(),
         });
       }
       await loadWorkspaceData(profile);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `subjects/${sub.id}`);
+      handleFirestoreError(err, OperationType.WRITE, `subjects/${normalizedSub.id}`);
     }
   }
 
@@ -635,6 +788,7 @@ export default function App() {
         auditLogs: [
           {
             id: generateDocId('log'),
+            deptCode: sub.deptCode,
             entityType: 'subject',
             entityId: sub.id,
             entityTitle: `${sub.code} ${sub.name}`,
@@ -660,9 +814,10 @@ export default function App() {
         sub.id,
         `${sub.code} ${sub.name}`,
         nextLock ? 'Syllabus Locked' : 'Syllabus Unlocked',
-        nextLock ? 'Finalized by HOD/Admin' : 'Reopened for faculty updates'
+        nextLock ? 'Finalized by HOD/Admin' : 'Reopened for faculty updates',
+        sub.deptCode
       );
-      setSubjects((prev) =>
+      setAllSubjects((prev) =>
         prev.map((s) => (s.id === sub.id ? { ...s, syllabusLocked: nextLock } : s))
       );
     } catch (err) {
@@ -697,9 +852,10 @@ export default function App() {
         sub.id,
         `${sub.code} ${sub.name}`,
         'Syllabus Updated',
-        'Updated syllabus units and CO mappings'
+        'Updated syllabus units and CO mappings',
+        sub.deptCode
       );
-      setSubjects((prev) =>
+      setAllSubjects((prev) =>
         prev.map((s) =>
           s.id === sub.id ? { ...s, units, courseOutcomes } : s
         )
@@ -714,21 +870,42 @@ export default function App() {
     isNew: boolean
   ) {
     if (!profile) return;
+    const norm = normalizeQuestionText(q.questionText);
+    const duplicate = allQuestions.find(
+      (existing) =>
+        existing.id !== q.id &&
+        (existing.normalizedText || normalizeQuestionText(existing.questionText)) ===
+          norm
+    );
+    if (duplicate) {
+      throw new Error(
+        `Duplicate question blocked: matches existing ${duplicate.deptCode} / ${duplicate.subjectCode} question.`
+      );
+    }
+
+    const preparedQ: Omit<Question, 'createdAt' | 'updatedAt'> = {
+      ...q,
+      normalizedText: norm,
+    };
+
     if (isDemoMode && demoStore) {
       const nextQuestions = isNew
-        ? [q, ...demoStore.questions]
-        : demoStore.questions.map((item) => (item.id === q.id ? q : item));
+        ? [preparedQ, ...demoStore.questions]
+        : demoStore.questions.map((item) =>
+            item.id === preparedQ.id ? preparedQ : item
+          );
       const nextNotifs =
-        q.status === 'Submitted'
+        preparedQ.status === 'Submitted'
           ? [
               {
                 id: generateDocId('notif'),
+                deptCode: preparedQ.deptCode,
                 recipientUid: '',
                 targetRole: 'hod' as const,
-                title: `Question submitted (${q.subjectCode})`,
-                message: `${profile.displayName} submitted a ${q.marks}M question for review.`,
+                title: `Question submitted (${preparedQ.subjectCode})`,
+                message: `${profile.displayName} submitted a ${preparedQ.marks}M question for review.`,
                 category: 'review' as const,
-                relatedId: q.id,
+                relatedId: preparedQ.id,
                 isRead: false,
                 createdBy: profile.uid,
               },
@@ -745,48 +922,53 @@ export default function App() {
 
     try {
       if (isNew) {
-        await setDoc(doc(db, 'questions', q.id), {
-          ...q,
+        await setDoc(doc(db, 'questions', preparedQ.id), {
+          ...preparedQ,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        if (q.status === 'Submitted') {
+        if (preparedQ.status === 'Submitted') {
           await pushNotification(
             'hod',
-            `Question submitted (${q.subjectCode})`,
-            `${profile.displayName} submitted a ${q.marks}M question for review.`,
+            `Question submitted (${preparedQ.subjectCode})`,
+            `${profile.displayName} submitted a ${preparedQ.marks}M question for review.`,
             'review',
-            q.id
+            preparedQ.id,
+            preparedQ.deptCode
           );
         }
       } else {
         const updatePayload: Record<string, unknown> = {
-          unitNo: q.unitNo,
-          topic: q.topic,
-          questionType: q.questionType,
-          questionText: q.questionText,
-          marks: q.marks,
-          difficulty: q.difficulty,
-          bloomLevel: q.bloomLevel,
-          coCode: q.coCode,
-          modelAnswer: q.modelAnswer,
-          markSplit: q.markSplit,
-          status: q.status,
+          deptCode: preparedQ.deptCode,
+          unitNo: preparedQ.unitNo,
+          topic: preparedQ.topic,
+          questionType: preparedQ.questionType,
+          questionText: preparedQ.questionText,
+          normalizedText: preparedQ.normalizedText,
+          marks: preparedQ.marks,
+          difficulty: preparedQ.difficulty,
+          bloomLevel: preparedQ.bloomLevel,
+          coCode: preparedQ.coCode,
+          modelAnswer: preparedQ.modelAnswer,
+          markSplit: preparedQ.markSplit,
+          status: preparedQ.status,
           updatedAt: serverTimestamp(),
         };
-        if (q.mcqOptions) updatePayload.mcqOptions = q.mcqOptions;
-        if (q.correctOption) updatePayload.correctOption = q.correctOption;
-        if (q.alternativeAnswers) updatePayload.alternativeAnswers = q.alternativeAnswers;
-        if (q.reference) updatePayload.reference = q.reference;
-        if (q.equationLatex) updatePayload.equationLatex = q.equationLatex;
-        if (q.eitherOrPairCode) updatePayload.eitherOrPairCode = q.eitherOrPairCode;
-        if (q.reviewedBy) updatePayload.reviewedBy = q.reviewedBy;
+        if (preparedQ.mcqOptions) updatePayload.mcqOptions = preparedQ.mcqOptions;
+        if (preparedQ.correctOption) updatePayload.correctOption = preparedQ.correctOption;
+        if (preparedQ.alternativeAnswers)
+          updatePayload.alternativeAnswers = preparedQ.alternativeAnswers;
+        if (preparedQ.reference) updatePayload.reference = preparedQ.reference;
+        if (preparedQ.equationLatex) updatePayload.equationLatex = preparedQ.equationLatex;
+        if (preparedQ.eitherOrPairCode)
+          updatePayload.eitherOrPairCode = preparedQ.eitherOrPairCode;
+        if (preparedQ.reviewedBy) updatePayload.reviewedBy = preparedQ.reviewedBy;
 
-        await updateDoc(doc(db, 'questions', q.id), updatePayload);
+        await updateDoc(doc(db, 'questions', preparedQ.id), updatePayload);
       }
       await loadWorkspaceData(profile);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `questions/${q.id}`);
+      handleFirestoreError(err, OperationType.WRITE, `questions/${preparedQ.id}`);
     }
   }
 
@@ -802,7 +984,7 @@ export default function App() {
 
     try {
       await deleteDoc(doc(db, 'questions', questionId));
-      setQuestions((prev) => prev.filter((q) => q.id !== questionId));
+      setAllQuestions((prev) => prev.filter((q) => q.id !== questionId));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `questions/${questionId}`);
     }
@@ -830,6 +1012,7 @@ export default function App() {
         auditLogs: [
           {
             id: generateDocId('log'),
+            deptCode: q.deptCode,
             entityType: 'question',
             entityId: q.id,
             entityTitle: `${q.subjectCode} U${q.unitNo} (${q.marks}M)`,
@@ -844,6 +1027,7 @@ export default function App() {
         notifications: [
           {
             id: generateDocId('notif'),
+            deptCode: q.deptCode,
             recipientUid: '',
             targetRole: 'faculty',
             title: `Question ${decision} (${q.subjectCode})`,
@@ -871,14 +1055,16 @@ export default function App() {
         q.id,
         `${q.subjectCode} U${q.unitNo} (${q.marks}M)`,
         `Question ${decision}`,
-        remarks
+        remarks,
+        q.deptCode
       );
       await pushNotification(
         'faculty',
         `Question ${decision} (${q.subjectCode})`,
         remarks,
         decision === 'Approved' ? 'approval' : 'rejection',
-        q.id
+        q.id,
+        q.deptCode
       );
       await loadWorkspaceData(profile);
     } catch (err) {
@@ -890,18 +1076,34 @@ export default function App() {
     items: Array<Omit<Question, 'createdAt' | 'updatedAt'>>
   ) {
     if (!profile || items.length === 0) return;
+
+    const existingNorms = new Set(
+      allQuestions.map(
+        (item) => item.normalizedText || normalizeQuestionText(item.questionText)
+      )
+    );
+    const uniqueItems: Array<Omit<Question, 'createdAt' | 'updatedAt'>> = [];
+    for (const item of items) {
+      const norm = normalizeQuestionText(item.questionText);
+      if (!norm || existingNorms.has(norm)) continue;
+      existingNorms.add(norm);
+      uniqueItems.push({ ...item, normalizedText: norm });
+    }
+    if (uniqueItems.length === 0) return;
+
     if (isDemoMode && demoStore) {
       commitDemoStore({
         ...demoStore,
-        questions: [...items, ...demoStore.questions],
+        questions: [...uniqueItems, ...demoStore.questions],
         auditLogs: [
           {
             id: generateDocId('log'),
+            deptCode: uniqueItems[0].deptCode,
             entityType: 'question',
-            entityId: items[0].subjectId,
-            entityTitle: `${items[0].subjectCode} Bulk Import`,
-            action: `Imported ${items.length} Questions`,
-            remarks: 'Added via AI/CSV batch',
+            entityId: uniqueItems[0].subjectId,
+            entityTitle: `${uniqueItems[0].subjectCode} Bulk Import`,
+            action: `Imported ${uniqueItems.length} Unique Questions`,
+            remarks: 'Cross-department uniqueness verified before import',
             actorUid: profile.uid,
             actorName: profile.displayName,
             actorRole: profile.role,
@@ -914,7 +1116,7 @@ export default function App() {
 
     try {
       const batch = writeBatch(db);
-      for (const item of items) {
+      for (const item of uniqueItems) {
         batch.set(doc(db, 'questions', item.id), {
           ...item,
           createdAt: serverTimestamp(),
@@ -924,10 +1126,11 @@ export default function App() {
       await batch.commit();
       await appendAuditLog(
         'question',
-        items[0].subjectId,
-        `${items[0].subjectCode} Bulk Import`,
-        `Imported ${items.length} Questions`,
-        `Added via AI/CSV batch`
+        uniqueItems[0].subjectId,
+        `${uniqueItems[0].subjectCode} Bulk Import`,
+        `Imported ${uniqueItems.length} Unique Questions`,
+        'Cross-department uniqueness verified before import',
+        uniqueItems[0].deptCode
       );
       await loadWorkspaceData(profile);
     } catch (err) {
@@ -972,6 +1175,14 @@ export default function App() {
     usedQuestionIds: string[]
   ) {
     if (!profile) return;
+    const nextTab: WorkspaceTab = hasModulePermission(
+      permissionMatrix,
+      effectiveRole,
+      'review_approval'
+    )
+      ? 'review_approval'
+      : 'paper_history';
+
     if (isDemoMode && demoStore) {
       const usedSet = new Set(usedQuestionIds);
       const updatedQuestions = demoStore.questions.map((q) =>
@@ -980,6 +1191,7 @@ export default function App() {
       const nextLogs: AuditLog[] = [
         {
           id: generateDocId('log'),
+          deptCode: paper.deptCode,
           entityType: 'paper',
           entityId: paper.id,
           entityTitle: paper.title,
@@ -996,6 +1208,7 @@ export default function App() {
           ? [
               {
                 id: generateDocId('notif'),
+                deptCode: paper.deptCode,
                 recipientUid: '',
                 targetRole: 'hod' as const,
                 title: `Paper submitted: ${paper.subjectCode} (${paper.setCode})`,
@@ -1015,7 +1228,7 @@ export default function App() {
         auditLogs: nextLogs,
         notifications: nextNotifs,
       });
-      setActiveTab('reviews_papers');
+      setActiveTab(nextTab);
       return;
     }
 
@@ -1026,7 +1239,7 @@ export default function App() {
         updatedAt: serverTimestamp(),
       });
 
-      for (const qId of usedQuestionIds.slice(0, 25)) {
+      for (const qId of usedQuestionIds.slice(0, 30)) {
         try {
           await updateDoc(doc(db, 'questions', qId), {
             usageCount: increment(1),
@@ -1034,7 +1247,7 @@ export default function App() {
             updatedAt: serverTimestamp(),
           });
         } catch {
-          // Non-blocking if ad-hoc AI question
+          // Non-blocking
         }
       }
 
@@ -1043,7 +1256,8 @@ export default function App() {
         paper.id,
         paper.title,
         paper.status === 'Submitted' ? 'Paper Submitted' : 'Paper Drafted',
-        `${paper.generationMode} mode · ${paper.maxMarks} Marks`
+        `${paper.generationMode} mode · ${paper.maxMarks} Marks`,
+        paper.deptCode
       );
       if (paper.status === 'Submitted') {
         await pushNotification(
@@ -1051,11 +1265,12 @@ export default function App() {
           `Paper submitted: ${paper.subjectCode} (${paper.setCode})`,
           `${profile.displayName} submitted ${paper.examType} paper for approval.`,
           'review',
-          paper.id
+          paper.id,
+          paper.deptCode
         );
       }
       await loadWorkspaceData(profile);
-      setActiveTab('reviews_papers');
+      setActiveTab(nextTab);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `papers/${paper.id}`);
     }
@@ -1086,6 +1301,7 @@ export default function App() {
           ? [
               {
                 id: generateDocId('notif'),
+                deptCode: paper.deptCode,
                 recipientUid: '',
                 targetRole: 'exam_cell',
                 title: `Ready for Print: ${paper.subjectCode} (${paper.setCode})`,
@@ -1100,6 +1316,7 @@ export default function App() {
             ? [
                 {
                   id: generateDocId('notif'),
+                  deptCode: paper.deptCode,
                   recipientUid: '',
                   targetRole: 'faculty',
                   title: `Revision Requested: ${paper.subjectCode} (${paper.setCode})`,
@@ -1118,6 +1335,7 @@ export default function App() {
         auditLogs: [
           {
             id: generateDocId('log'),
+            deptCode: paper.deptCode,
             entityType: 'paper',
             entityId: paper.id,
             entityTitle: paper.title,
@@ -1155,7 +1373,14 @@ export default function App() {
       }
 
       await updateDoc(doc(db, 'papers', paper.id), patch);
-      await appendAuditLog('paper', paper.id, paper.title, `Paper ${decision}`, remarks);
+      await appendAuditLog(
+        'paper',
+        paper.id,
+        paper.title,
+        `Paper ${decision}`,
+        remarks,
+        paper.deptCode
+      );
 
       if (decision === 'Approved' || decision === 'Finalized') {
         await pushNotification(
@@ -1163,7 +1388,8 @@ export default function App() {
           `Ready for Print: ${paper.subjectCode} (${paper.setCode})`,
           `Approved by ${profile.displayName}.`,
           'approval',
-          paper.id
+          paper.id,
+          paper.deptCode
         );
       } else if (decision === 'Rejected') {
         await pushNotification(
@@ -1171,7 +1397,8 @@ export default function App() {
           `Revision Requested: ${paper.subjectCode} (${paper.setCode})`,
           remarks,
           'rejection',
-          paper.id
+          paper.id,
+          paper.deptCode
         );
       }
       await loadWorkspaceData(profile);
@@ -1193,6 +1420,7 @@ export default function App() {
         auditLogs: [
           {
             id: generateDocId('log'),
+            deptCode: paper.deptCode,
             entityType: 'paper',
             entityId: paper.id,
             entityTitle: paper.title,
@@ -1218,9 +1446,10 @@ export default function App() {
         paper.id,
         paper.title,
         `Exported ${formatLabel}`,
-        `Downloaded by ${profile.displayName}`
+        `Downloaded by ${profile.displayName}`,
+        paper.deptCode
       );
-      setPapers((prev) =>
+      setAllPapers((prev) =>
         prev.map((p) =>
           p.id === paper.id ? { ...p, downloadCount: (p.downloadCount || 0) + 1 } : p
         )
@@ -1269,9 +1498,52 @@ export default function App() {
     }
   }
 
+  async function handleUpdatePermissionMatrix(next: PermissionMatrix) {
+    if (!profile) return;
+    setPermissionMatrix(next);
+    if (isDemoMode && demoStore) {
+      commitDemoStore({
+        ...demoStore,
+        permissionMatrix: next,
+        auditLogs: [
+          {
+            id: generateDocId('log'),
+            deptCode: 'IT',
+            entityType: 'permissions',
+            entityId: 'permission_matrix',
+            entityTitle: 'Role & Module Permission Matrix',
+            action: 'Permissions Updated',
+            remarks: `Updated by ${profile.displayName}`,
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            actorRole: profile.role,
+          },
+          ...demoStore.auditLogs,
+        ],
+      });
+      return;
+    }
+    await appendAuditLog(
+      'permissions',
+      'permission_matrix',
+      'Role & Module Permission Matrix',
+      'Permissions Updated',
+      `Updated by ${profile.displayName}`
+    );
+  }
+
+  async function handleResetPermissionMatrix() {
+    await handleUpdatePermissionMatrix(DEFAULT_PERMISSION_MATRIX);
+  }
+
   async function handleUpdateStaffMember(
     targetUser: UserProfile,
-    updates: Partial<Pick<UserProfile, 'role' | 'status' | 'assignedSubjectIds'>>
+    updates: Partial<
+      Pick<
+        UserProfile,
+        'role' | 'status' | 'departmentCode' | 'department' | 'assignedSubjectIds'
+      >
+    >
   ) {
     if (!profile) return;
     if (isDemoMode && demoStore) {
@@ -1283,11 +1555,12 @@ export default function App() {
         auditLogs: [
           {
             id: generateDocId('log'),
+            deptCode: updates.departmentCode || targetUser.departmentCode || 'IT',
             entityType: 'user',
             entityId: targetUser.uid,
             entityTitle: targetUser.displayName,
             action: 'Staff Permissions Updated',
-            remarks: `Role: ${updates.role || targetUser.role} · Status: ${updates.status || targetUser.status}`,
+            remarks: `Role: ${updates.role || targetUser.role} · Dept: ${updates.departmentCode || targetUser.departmentCode} · Status: ${updates.status || targetUser.status}`,
             actorUid: profile.uid,
             actorName: profile.displayName,
             actorRole: profile.role,
@@ -1308,7 +1581,8 @@ export default function App() {
         targetUser.uid,
         targetUser.displayName,
         'Staff Permissions Updated',
-        `Role: ${updates.role || targetUser.role} · Status: ${updates.status || targetUser.status}`
+        `Role: ${updates.role || targetUser.role} · Status: ${updates.status || targetUser.status}`,
+        updates.departmentCode || targetUser.departmentCode
       );
       await loadWorkspaceData(profile);
     } catch (err) {
@@ -1316,10 +1590,66 @@ export default function App() {
     }
   }
 
+  // Scoped datasets driven by active department (+ LN shared languages) and role
+  const scopedSubjects = useMemo(() => {
+    if (!profile || effectiveRole === 'exam_cell') return [];
+    return allSubjects.filter((s) => {
+      const matchesDeptScope =
+        s.deptCode === activeDeptCode ||
+        s.deptCode === 'LN' ||
+        Boolean(s.isCommonLanguage);
+      if (!matchesDeptScope) return false;
+      return isSubjectVisibleToUser(s, effectiveRole, activeDeptCode, profile.uid);
+    });
+  }, [allSubjects, profile, effectiveRole, activeDeptCode]);
+
+  const scopedSubjectIds = useMemo(
+    () => new Set(scopedSubjects.map((s) => s.id)),
+    [scopedSubjects]
+  );
+
+  const scopedQuestions = useMemo(() => {
+    if (!profile || effectiveRole === 'exam_cell') return [];
+    return allQuestions.filter((q) => scopedSubjectIds.has(q.subjectId));
+  }, [allQuestions, scopedSubjectIds, profile, effectiveRole]);
+
+  const scopedBlueprints = useMemo(() => {
+    if (!profile || effectiveRole === 'exam_cell') return [];
+    return allBlueprints.filter(
+      (bp) =>
+        scopedSubjectIds.has(bp.subjectId) ||
+        bp.deptCode === activeDeptCode ||
+        bp.deptCode === 'LN'
+    );
+  }, [allBlueprints, scopedSubjectIds, profile, effectiveRole, activeDeptCode]);
+
+  const scopedPapers = useMemo(() => {
+    if (!profile) return [];
+    if (effectiveRole === 'exam_cell') {
+      return allPapers.filter(
+        (p) =>
+          p.status === 'Approved' ||
+          p.status === 'Finalized' ||
+          p.status === 'Printed'
+      );
+    }
+    return allPapers.filter((p) => scopedSubjectIds.has(p.subjectId));
+  }, [allPapers, scopedSubjectIds, profile, effectiveRole]);
+
+  const activeDept: Department = useMemo(
+    () =>
+      departments.find((d) => d.code === activeDeptCode) || {
+        code: activeDeptCode,
+        name: activeDeptCode,
+        status: 'active',
+      },
+    [departments, activeDeptCode]
+  );
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <p className="text-sm text-slate-600">Loading Hindustan IT QAPGS...</p>
+        <p className="text-sm text-slate-600">Loading Hindustan College QAPGS...</p>
       </div>
     );
   }
@@ -1330,8 +1660,15 @@ export default function App() {
         onDemoLogin={handleDemoLogin}
         onQuickDemoLogin={handleQuickDemoLogin}
         onGoogleSignIn={handleGoogleSignIn}
+        onResetLockout={() => {
+          setFailedAttempts(0);
+          setAuthError(null);
+        }}
         signingIn={signingIn}
         error={authError}
+        logoutMessage={logoutNotice}
+        failedAttempts={failedAttempts}
+        isLocked={isLocked}
       />
     );
   }
@@ -1341,118 +1678,125 @@ export default function App() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
           <h1 className="text-lg font-semibold text-slate-900">
-            Account Deactivated
+            Account deactivated
           </h1>
           <p className="text-sm text-slate-600">
-            Your staff account ({profile.email}) is currently inactive. Please contact the IT Department Admin.
+            Your staff account ({profile.email}) is currently inactive. Please contact the QAPGS Administrator.
           </p>
           <button
             type="button"
             onClick={handleSignOut}
             className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg"
           >
-            Sign Out
+            Sign out
           </button>
         </div>
       </div>
     );
   }
 
-  const allowedTabs = ROLE_DEFINITIONS[effectiveRole].allowedTabs;
-  const currentTab: WorkspaceTab = canAccessTab(effectiveRole, activeTab)
+  const allowedModules = getAllowedModules(permissionMatrix, effectiveRole);
+  const currentTab: WorkspaceTab = hasModulePermission(
+    permissionMatrix,
+    effectiveRole,
+    activeTab
+  )
     ? activeTab
-    : 'overview';
+    : allowedModules[0] || 'dashboard';
+
+  const roleSwitcherControl = (
+    <div className="space-y-2.5">
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <label className="block text-xs font-medium text-slate-500">
+            Active role
+          </label>
+          {isDemoMode && (
+            <button
+              type="button"
+              onClick={handleResetDemo}
+              title="Reset demo data"
+              className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset demo</span>
+            </button>
+          )}
+        </div>
+        <select
+          value={effectiveRole}
+          onChange={(e) => handleSwitchRole(e.target.value as UserRole)}
+          disabled={!isDemoMode && profile.role !== 'admin'}
+          className="w-full px-2.5 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 text-slate-800 disabled:opacity-60"
+        >
+          <option value="admin">Admin (Full setup &amp; logs)</option>
+          <option value="hod">HOD / Reviewer</option>
+          <option value="faculty">Faculty</option>
+          <option value="exam_cell">Exam Cell (Approved only)</option>
+        </select>
+      </div>
+
+      {effectiveRole !== 'exam_cell' && (
+        <div>
+          <label className="block text-xs font-medium text-slate-500 mb-1">
+            Active department
+          </label>
+          <select
+            value={activeDeptCode}
+            onChange={(e) => handleSwitchDept(e.target.value)}
+            className="w-full px-2.5 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 text-slate-800"
+          >
+            {departments
+              .filter((d) => d.status === 'active')
+              .map((dept) => (
+                <option key={dept.code} value={dept.code}>
+                  {dept.code} — {dept.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200">
-        <div className="px-6 py-5 border-b border-slate-200">
+        <div className="px-5 py-4 border-b border-slate-200">
           <span className="font-display text-base font-bold tracking-tight text-slate-900 block">
-            Hindustan IT · QAPGS
+            Hindustan College · QAPGS
           </span>
           <span className="text-xs text-slate-500 mt-0.5 block">
-            {ROLE_DEFINITIONS[effectiveRole].label}
+            {ROLE_DEFINITIONS[effectiveRole].label} · {activeDept.code}
           </span>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
-          {allowedTabs.map((tab) => {
-            const active = currentTab === tab;
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {allowedModules.map((mod) => {
+            const active = currentTab === mod;
             return (
               <button
-                key={tab}
+                key={mod}
                 type="button"
-                onClick={() => setActiveTab(tab)}
+                onClick={() => setActiveTab(mod)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-blue-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                {TAB_ICONS[tab]}
-                <span>{TAB_LABELS[tab]}</span>
+                {TAB_ICONS[mod]}
+                <span>{MODULE_META[mod].label}</span>
               </button>
             );
           })}
         </nav>
 
         <div className="p-4 border-t border-slate-200 space-y-3">
-          {isDemoMode ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-medium text-slate-500">
-                  Switch Demo Login
-                </label>
-                <button
-                  type="button"
-                  onClick={handleResetDemo}
-                  title="Reset demo data"
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <select
-                value={profile.uid}
-                onChange={(e) => {
-                  const nextAcc = DEMO_ACCOUNTS.find((a) => a.uid === e.target.value);
-                  if (nextAcc) enterDemoSession(nextAcc);
-                }}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50"
-              >
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <option key={acc.uid} value={acc.uid}>
-                    {ROLE_DEFINITIONS[acc.role].shortLabel} ({acc.email})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            profile.role === 'admin' && (
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  Preview Role View
-                </label>
-                <select
-                  value={previewRole || 'admin'}
-                  onChange={(e) => {
-                    const val = e.target.value as UserRole;
-                    setPreviewRole(val === 'admin' ? null : val);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50"
-                >
-                  <option value="admin">Admin (Full Access)</option>
-                  <option value="hod">HOD / Reviewer View</option>
-                  <option value="faculty">Faculty View</option>
-                  <option value="exam_cell">Exam Cell View</option>
-                </select>
-              </div>
-            )
-          )}
+          {(isDemoMode || profile.role === 'admin') && roleSwitcherControl}
 
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 truncate">
                 {profile.displayName}
@@ -1462,10 +1806,11 @@ export default function App() {
             <button
               type="button"
               onClick={handleSignOut}
-              title="Sign Out"
-              className="p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 shrink-0"
+              title="Logout"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg shrink-0"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
             </button>
           </div>
         </div>
@@ -1478,64 +1823,58 @@ export default function App() {
             className="fixed inset-0 bg-slate-900/40"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-xs bg-white h-full flex flex-col border-r border-slate-200 z-10">
+          <aside className="relative w-72 max-w-xs bg-white h-full flex flex-col border-r border-slate-200 z-10">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-display text-sm font-bold text-slate-900">
-                Hindustan IT · QAPGS
-              </span>
+              <div>
+                <span className="font-display text-base font-bold text-slate-900 block">
+                  Hindustan College · QAPGS
+                </span>
+                <span className="text-xs text-slate-500">
+                  {ROLE_DEFINITIONS[effectiveRole].label} · {activeDept.code}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1 text-slate-500"
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-4 space-y-1">
-              {allowedTabs.map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg ${
-                    currentTab === tab
-                      ? 'bg-blue-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {TAB_ICONS[tab]}
-                  <span>{TAB_LABELS[tab]}</span>
-                </button>
-              ))}
+
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              {allowedModules.map((mod) => {
+                const active = currentTab === mod;
+                return (
+                  <button
+                    key={mod}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(mod);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg whitespace-nowrap ${
+                      active
+                        ? 'bg-blue-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {TAB_ICONS[mod]}
+                    <span>{MODULE_META[mod].label}</span>
+                  </button>
+                );
+              })}
             </nav>
-            <div className="p-4 border-t border-slate-200 space-y-2">
-              {isDemoMode && (
-                <select
-                  value={profile.uid}
-                  onChange={(e) => {
-                    const nextAcc = DEMO_ACCOUNTS.find((a) => a.uid === e.target.value);
-                    if (nextAcc) enterDemoSession(nextAcc);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50"
-                >
-                  {DEMO_ACCOUNTS.map((acc) => (
-                    <option key={acc.uid} value={acc.uid}>
-                      Switch: {ROLE_DEFINITIONS[acc.role].shortLabel}
-                    </option>
-                  ))}
-                </select>
-              )}
+
+            <div className="p-4 border-t border-slate-200 space-y-3">
+              {(isDemoMode || profile.role === 'admin') && roleSwitcherControl}
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
               >
-                <LogOut className="w-4 h-4" />
-                <span>Sign Out</span>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign out</span>
               </button>
             </div>
           </aside>
@@ -1544,45 +1883,60 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="no-print bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-6 sticky top-0 z-30">
+        <header className="no-print h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg"
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-500 whitespace-nowrap">Hindustan IT</span>
-              <span className="text-slate-300">/</span>
-              <span className="font-semibold text-slate-900 truncate">
-                {TAB_LABELS[currentTab]}
-              </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-slate-900 truncate">
+                {MODULE_META[currentTab].label}
+              </h2>
+              <p className="text-xs text-slate-500 hidden sm:block truncate">
+                {MODULE_META[currentTab].description}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {loadingData ? (
+            {loadingData && (
               <span className="text-xs text-slate-500">Syncing...</span>
-            ) : (
-              <span className="text-xs text-slate-500 hidden sm:inline">
-                {isDemoMode
-                  ? `Demo Session · ${ROLE_DEFINITIONS[effectiveRole].shortLabel}`
-                  : `${ROLE_DEFINITIONS[effectiveRole].shortLabel} Workspace`}
+            )}
+            <span className="text-xs text-slate-600 hidden md:inline">
+              {effectiveRole === 'exam_cell'
+                ? 'Exam Cell Print Desk'
+                : `${activeDept.name} (${activeDept.code}) + Common Languages (LN)`}
+            </span>
+            {isDemoMode && (
+              <span className="text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded hidden sm:inline">
+                Demo mode
               </span>
             )}
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
+            </button>
           </div>
         </header>
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8">
-          {currentTab === 'overview' && (
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {currentTab === 'dashboard' && (
             <OverviewDashboard
               profile={profile}
               effectiveRole={effectiveRole}
-              subjects={subjects}
-              questions={questions}
-              papers={papers}
+              activeDept={activeDept}
+              allowedModules={allowedModules}
+              subjects={scopedSubjects}
+              questions={scopedQuestions}
+              papers={scopedPapers}
               notifications={notifications}
               seeding={seeding}
               onSeedStarterData={handleSeedStarterData}
@@ -1591,13 +1945,23 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'department' && (
+          {currentTab === 'academic_setup' && (
+            <AcademicSetup
+              profile={profile}
+              departments={departments}
+              subjects={allSubjects}
+              staffList={staffList}
+              onSaveDepartment={handleSaveDepartment}
+              onSaveSubject={handleSaveSubject}
+            />
+          )}
+
+          {currentTab === 'syllabus' && (
             <DepartmentSetup
               profile={profile}
               effectiveRole={effectiveRole}
-              subjects={subjects}
-              staffList={staffList}
-              onSaveSubject={handleSaveSubject}
+              activeDeptCode={activeDeptCode}
+              subjects={scopedSubjects}
               onToggleSyllabusLock={handleToggleSyllabusLock}
               onUpdateSubjectSyllabus={handleUpdateSubjectSyllabus}
             />
@@ -1607,8 +1971,9 @@ export default function App() {
             <QuestionBankStudio
               profile={profile}
               effectiveRole={effectiveRole}
-              subjects={subjects}
-              questions={questions}
+              subjects={scopedSubjects}
+              questions={scopedQuestions}
+              allBankQuestions={allQuestions}
               onSaveQuestion={handleSaveQuestion}
               onDeleteQuestion={handleDeleteQuestion}
               onReviewQuestion={handleReviewQuestion}
@@ -1616,22 +1981,32 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'paper_generator' && (
+          {currentTab === 'paper_patterns' && (
+            <PaperPatternsStudio
+              profile={profile}
+              subjects={scopedSubjects}
+              blueprints={scopedBlueprints}
+              onSaveBlueprint={handleSaveBlueprint}
+            />
+          )}
+
+          {currentTab === 'generate_paper' && (
             <PaperGeneratorStudio
               profile={profile}
-              subjects={subjects}
-              blueprints={blueprints}
-              questions={questions}
-              onSaveBlueprint={handleSaveBlueprint}
+              subjects={scopedSubjects}
+              blueprints={scopedBlueprints}
+              questions={scopedQuestions}
+              existingPapers={scopedPapers}
               onSavePaper={handleSavePaper}
             />
           )}
 
-          {currentTab === 'reviews_papers' && (
+          {currentTab === 'review_approval' && (
             <ReviewAndPapers
+              mode="review_approval"
               profile={profile}
               effectiveRole={effectiveRole}
-              papers={papers}
+              papers={scopedPapers}
               auditLogs={auditLogs}
               onReviewPaper={handleReviewPaper}
               onTrackDownload={handleTrackDownload}
@@ -1639,15 +2014,53 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'analytics_admin' && (
-            <AnalyticsAndStaff
+          {currentTab === 'paper_history' && (
+            <ReviewAndPapers
+              mode="paper_history"
               profile={profile}
               effectiveRole={effectiveRole}
-              subjects={subjects}
-              questions={questions}
-              papers={papers}
+              papers={scopedPapers}
+              auditLogs={auditLogs}
+              onReviewPaper={handleReviewPaper}
+              onTrackDownload={handleTrackDownload}
+              onClonePaper={handleClonePaper}
+            />
+          )}
+
+          {currentTab === 'reports' && (
+            <AnalyticsAndStaff
+              mode="reports"
+              profile={profile}
+              effectiveRole={effectiveRole}
+              departments={departments}
+              subjects={scopedSubjects}
+              questions={scopedQuestions}
+              allBankQuestions={allQuestions}
+              papers={scopedPapers}
               staffList={staffList}
               auditLogs={auditLogs}
+              permissionMatrix={permissionMatrix}
+              onUpdatePermissionMatrix={handleUpdatePermissionMatrix}
+              onResetPermissionMatrix={handleResetPermissionMatrix}
+              onUpdateStaffMember={handleUpdateStaffMember}
+            />
+          )}
+
+          {currentTab === 'roles_permissions' && (
+            <AnalyticsAndStaff
+              mode="roles_permissions"
+              profile={profile}
+              effectiveRole={effectiveRole}
+              departments={departments}
+              subjects={allSubjects}
+              questions={allQuestions}
+              allBankQuestions={allQuestions}
+              papers={allPapers}
+              staffList={staffList}
+              auditLogs={auditLogs}
+              permissionMatrix={permissionMatrix}
+              onUpdatePermissionMatrix={handleUpdatePermissionMatrix}
+              onResetPermissionMatrix={handleResetPermissionMatrix}
               onUpdateStaffMember={handleUpdateStaffMember}
             />
           )}

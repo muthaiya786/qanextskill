@@ -10,13 +10,14 @@
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "role": { "type": "string", "enum": ["admin", "hod", "faculty", "exam_cell"] },
         "designation": { "type": "string", "maxLength": 100 },
+        "departmentCode": { "type": "string", "maxLength": 10 },
         "department": { "type": "string", "maxLength": 100 },
         "assignedSubjectIds": { "type": "array", "description": "Max 20 assigned subject IDs" },
         "status": { "type": "string", "enum": ["active", "inactive"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "displayName", "email", "role", "department", "assignedSubjectIds", "status", "createdAt", "updatedAt"]
+      "required": ["uid", "displayName", "email", "role", "departmentCode", "department", "assignedSubjectIds", "status", "createdAt", "updatedAt"]
     },
     "Subject": {
       "title": "Subject",
@@ -24,14 +25,17 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deptCode": { "type": "string", "minLength": 2, "maxLength": 10 },
         "code": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "syllabusCode": { "type": "string", "minLength": 4, "maxLength": 40 },
         "name": { "type": "string", "minLength": 2, "maxLength": 160 },
         "programme": { "type": "string", "enum": ["UG", "PG"] },
         "degree": { "type": "string", "maxLength": 60 },
         "semester": { "type": "integer" },
         "regulation": { "type": "string", "maxLength": 30 },
         "credits": { "type": "integer" },
-        "subjectType": { "type": "string", "enum": ["Theory", "Practical"] },
+        "subjectType": { "type": "string", "enum": ["Core", "Elective", "Language", "Practical"] },
+        "isCommonLanguage": { "type": "boolean" },
         "academicYear": { "type": "string", "maxLength": 20 },
         "assignedFacultyIds": { "type": "array", "description": "Max 15 faculty UIDs" },
         "syllabusLocked": { "type": "boolean" },
@@ -43,7 +47,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "code", "name", "programme", "degree", "semester", "regulation", "credits", "subjectType", "academicYear", "assignedFacultyIds", "syllabusLocked", "courseOutcomes", "units", "minQuestionThreshold", "status", "createdBy", "createdAt", "updatedAt"]
+      "required": ["id", "deptCode", "code", "syllabusCode", "name", "programme", "degree", "semester", "regulation", "credits", "subjectType", "academicYear", "assignedFacultyIds", "syllabusLocked", "courseOutcomes", "units", "minQuestionThreshold", "status", "createdBy", "createdAt", "updatedAt"]
     },
     "Question": {
       "title": "Question",
@@ -51,12 +55,14 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deptCode": { "type": "string", "minLength": 2, "maxLength": 10 },
         "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "subjectCode": { "type": "string", "minLength": 2, "maxLength": 20 },
         "unitNo": { "type": "integer" },
         "topic": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "questionType": { "type": "string", "enum": ["MCQ", "FillBlanks", "TrueFalse", "MatchFollowing", "ShortAnswer", "Paragraph", "Essay", "CaseStudy"] },
+        "questionType": { "type": "string", "enum": ["MCQ", "FillBlanks", "TrueFalse", "MatchFollowing", "ShortAnswer", "Paragraph", "Essay", "CaseStudy", "Problem"] },
         "questionText": { "type": "string", "minLength": 5, "maxLength": 4000 },
+        "normalizedText": { "type": "string", "maxLength": 4000 },
         "mcqOptions": { "type": "array", "description": "Optional max 4 MCQ options" },
         "correctOption": { "type": "string", "maxLength": 200 },
         "marks": { "type": "integer" },
@@ -69,6 +75,7 @@
         "alternativeAnswers": { "type": "string", "maxLength": 1500 },
         "reference": { "type": "string", "maxLength": 300 },
         "equationLatex": { "type": "string", "maxLength": 1000 },
+        "diagramNote": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["Draft", "Submitted", "Approved", "Rejected"] },
         "reviewRemarks": { "type": "string", "maxLength": 1000 },
         "usageCount": { "type": "integer" },
@@ -79,7 +86,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "subjectId", "subjectCode", "unitNo", "topic", "questionType", "questionText", "marks", "difficulty", "bloomLevel", "coCode", "modelAnswer", "markSplit", "status", "usageCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+      "required": ["id", "deptCode", "subjectId", "subjectCode", "unitNo", "topic", "questionType", "questionText", "marks", "difficulty", "bloomLevel", "coCode", "modelAnswer", "markSplit", "status", "usageCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
     },
     "Blueprint": {
       "title": "Blueprint",
@@ -88,8 +95,11 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "deptCode": { "type": "string", "minLength": 2, "maxLength": 10 },
         "programme": { "type": "string", "enum": ["UG", "PG"] },
         "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectCode": { "type": "string", "maxLength": 20 },
+        "subjectType": { "type": "string", "enum": ["Core", "Elective", "Language", "Practical"] },
         "examType": { "type": "string", "enum": ["Internal I", "Internal II", "Model Exam", "Semester Exam"] },
         "maxMarks": { "type": "integer" },
         "duration": { "type": "string", "maxLength": 60 },
@@ -101,7 +111,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "programme", "subjectId", "examType", "maxMarks", "duration", "sections", "difficultyMix", "createdBy", "createdByName", "createdAt", "updatedAt"]
+      "required": ["id", "name", "deptCode", "programme", "subjectId", "subjectCode", "subjectType", "examType", "maxMarks", "duration", "sections", "difficultyMix", "createdBy", "createdByName", "createdAt", "updatedAt"]
     },
     "Paper": {
       "title": "Paper",
@@ -111,9 +121,11 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 2, "maxLength": 180 },
         "blueprintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deptCode": { "type": "string", "minLength": 2, "maxLength": 10 },
         "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "subjectCode": { "type": "string", "maxLength": 20 },
         "subjectName": { "type": "string", "maxLength": 160 },
+        "syllabusCode": { "type": "string", "maxLength": 40 },
         "programme": { "type": "string", "enum": ["UG", "PG"] },
         "degree": { "type": "string", "maxLength": 60 },
         "semester": { "type": "integer" },
@@ -140,7 +152,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "title", "blueprintId", "subjectId", "subjectCode", "subjectName", "programme", "degree", "semester", "regulation", "academicYear", "examType", "examMonthYear", "duration", "maxMarks", "setCode", "instructions", "generationMode", "sections", "status", "version", "downloadCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+      "required": ["id", "title", "blueprintId", "deptCode", "subjectId", "subjectCode", "subjectName", "syllabusCode", "programme", "degree", "semester", "regulation", "academicYear", "examType", "examMonthYear", "duration", "maxMarks", "setCode", "instructions", "generationMode", "sections", "status", "version", "downloadCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
     },
     "AuditLog": {
       "title": "AuditLog",
@@ -148,7 +160,8 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "entityType": { "type": "string", "enum": ["paper", "question", "subject", "user"] },
+        "deptCode": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "entityType": { "type": "string", "enum": ["paper", "question", "subject", "user", "permissions"] },
         "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "entityTitle": { "type": "string", "maxLength": 200 },
         "action": { "type": "string", "maxLength": 80 },
@@ -158,7 +171,7 @@
         "actorRole": { "type": "string", "enum": ["admin", "hod", "faculty", "exam_cell"] },
         "timestamp": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "entityType", "entityId", "entityTitle", "action", "remarks", "actorUid", "actorName", "actorRole", "timestamp"]
+      "required": ["id", "deptCode", "entityType", "entityId", "entityTitle", "action", "remarks", "actorUid", "actorName", "actorRole", "timestamp"]
     },
     "Notification": {
       "title": "Notification",
@@ -166,6 +179,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deptCode": { "type": "string", "minLength": 2, "maxLength": 10 },
         "recipientUid": { "type": "string", "maxLength": 128 },
         "targetRole": { "type": "string", "enum": ["all", "admin", "hod", "faculty", "exam_cell"] },
         "title": { "type": "string", "maxLength": 160 },
@@ -176,7 +190,7 @@
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "recipientUid", "targetRole", "title", "message", "category", "isRead", "createdBy", "createdAt"]
+      "required": ["id", "deptCode", "recipientUid", "targetRole", "title", "message", "category", "isRead", "createdBy", "createdAt"]
     }
   },
   "firestore": {

@@ -1,10 +1,28 @@
-import { Download, Shield, Users } from 'lucide-react';
-import { ROLE_DEFINITIONS } from '../lib/rbac';
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  RotateCcw,
+  ScanSearch,
+  Shield,
+  Users,
+} from 'lucide-react';
+import {
+  computeTextSimilarity,
+  MODULE_META,
+  MODULE_ORDER,
+  normalizeQuestionText,
+  ROLE_DEFINITIONS,
+} from '../lib/rbac';
 import type {
   AuditLog,
   BloomLevel,
   CoCode,
+  Department,
+  ModuleKey,
   Paper,
+  PermissionMatrix,
   Question,
   Subject,
   UserProfile,
@@ -12,16 +30,22 @@ import type {
 } from '../types/qapgs';
 
 interface AnalyticsAndStaffProps {
+  mode: 'reports' | 'roles_permissions';
   profile: UserProfile;
   effectiveRole: UserRole;
+  departments: Department[];
   subjects: Subject[];
   questions: Question[];
+  allBankQuestions: Question[];
   papers: Paper[];
   staffList: UserProfile[];
   auditLogs: AuditLog[];
+  permissionMatrix: PermissionMatrix;
+  onUpdatePermissionMatrix: (next: PermissionMatrix) => Promise<void>;
+  onResetPermissionMatrix: () => Promise<void>;
   onUpdateStaffMember: (
     targetUser: UserProfile,
-    updates: Partial<Pick<UserProfile, 'role' | 'status' | 'assignedSubjectIds'>>
+    updates: Partial<Pick<UserProfile, 'role' | 'status' | 'departmentCode' | 'department'>>
   ) => Promise<void>;
 }
 
@@ -34,41 +58,86 @@ const BLOOMS: BloomLevel[] = [
   'Create',
 ];
 const COS: CoCode[] = ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'];
+const ALL_ROLES: UserRole[] = ['admin', 'hod', 'faculty', 'exam_cell'];
+
+interface DuplicatePair {
+  q1: Question;
+  q2: Question;
+  similarity: number;
+  kind: 'Exact' | 'Similar';
+}
 
 export function AnalyticsAndStaff({
+  mode,
   profile,
   effectiveRole,
+  departments,
   subjects,
   questions,
+  allBankQuestions,
   papers,
   staffList,
   auditLogs,
+  permissionMatrix,
+  onUpdatePermissionMatrix,
+  onResetPermissionMatrix,
   onUpdateStaffMember,
 }: AnalyticsAndStaffProps) {
   const isAdmin = effectiveRole === 'admin';
-  const isReviewer = effectiveRole === 'admin' || effectiveRole === 'hod';
+  const [scanExecuted, setScanExecuted] = useState(false);
+
+  const duplicatePairs = useMemo<DuplicatePair[]>(() => {
+    if (!scanExecuted) return [];
+    const found: DuplicatePair[] = [];
+    for (let i = 0; i < allBankQuestions.length; i++) {
+      const a = allBankQuestions[i];
+      const normA = a.normalizedText || normalizeQuestionText(a.questionText);
+      for (let j = i + 1; j < allBankQuestions.length; j++) {
+        const b = allBankQuestions[j];
+        const normB = b.normalizedText || normalizeQuestionText(b.questionText);
+        if (normA === normB) {
+          found.push({ q1: a, q2: b, similarity: 1, kind: 'Exact' });
+        } else {
+          const sim = computeTextSimilarity(a.questionText, b.questionText);
+          if (sim >= 0.75) {
+            found.push({ q1: a, q2: b, similarity: sim, kind: 'Similar' });
+          }
+        }
+      }
+    }
+    return found;
+  }, [scanExecuted, allBankQuestions]);
 
   const bloomCounts = BLOOMS.map((b) => ({
     label: b,
     count: questions.filter((q) => q.bloomLevel === b).length,
   }));
-
   const coCounts = COS.map((c) => ({
     label: c,
     count: questions.filter((q) => q.coCode === c).length,
   }));
-
   const maxBloom = Math.max(...bloomCounts.map((b) => b.count), 1);
   const maxCo = Math.max(...coCounts.map((c) => c.count), 1);
 
   function exportSummaryCsv() {
-    const header = ['SubjectCode', 'SubjectName', 'ApprovedQuestions', 'TotalQuestions', 'Target', 'PapersGenerated'];
+    const header = [
+      'Dept',
+      'SubjectCode',
+      'SyllabusCode',
+      'SubjectName',
+      'ApprovedQuestions',
+      'TotalQuestions',
+      'Target',
+      'PapersGenerated',
+    ];
     const rows = subjects.map((s) => {
       const subQs = questions.filter((q) => q.subjectId === s.id);
       const approved = subQs.filter((q) => q.status === 'Approved').length;
       const subPapers = papers.filter((p) => p.subjectId === s.id).length;
       return [
+        s.deptCode,
         s.code,
+        s.syllabusCode,
         `"${s.name}"`,
         String(approved),
         String(subQs.length),
@@ -76,14 +145,219 @@ export function AnalyticsAndStaff({
         String(subPapers),
       ];
     });
-    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csv = '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Hindustan_IT_OBE_Report.csv';
+    a.download = 'Hindustan_QAPGS_Report.csv';
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function handleMatrixToggle(mod: ModuleKey, role: UserRole) {
+    if (mod === 'roles_permissions' && role === 'admin') return;
+    const next: PermissionMatrix = {
+      ...permissionMatrix,
+      [mod]: {
+        ...permissionMatrix[mod],
+        [role]: !permissionMatrix[mod]?.[role],
+      },
+    };
+    onUpdatePermissionMatrix(next);
+  }
+
+  if (mode === 'roles_permissions') {
+    return (
+      <div className="space-y-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">
+              Roles & permissions
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Edit which modules each role can access. Sidebar navigation and route guards update immediately.
+            </p>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onResetPermissionMatrix}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset default permissions</span>
+            </button>
+          )}
+        </div>
+
+        {/* Editable Permission Matrix */}
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
+            <Shield className="w-4 h-4 text-blue-900" />
+            <h2 className="text-base font-semibold text-slate-900">
+              Module permission matrix
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-5">Module</th>
+                  {ALL_ROLES.map((r) => (
+                    <th key={r} className="py-3 px-4 text-center">
+                      {ROLE_DEFINITIONS[r].shortLabel}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {MODULE_ORDER.map((mod) => {
+                  const meta = MODULE_META[mod];
+                  return (
+                    <tr key={mod} className="hover:bg-slate-50">
+                      <td className="py-3.5 px-5">
+                        <p className="font-medium text-slate-900">{meta.label}</p>
+                        <p className="text-xs text-slate-500">{meta.description}</p>
+                      </td>
+                      {ALL_ROLES.map((role) => {
+                        const checked = Boolean(permissionMatrix[mod]?.[role]);
+                        const locked = mod === 'roles_permissions' && role === 'admin';
+                        return (
+                          <td key={role} className="py-3.5 px-4 text-center">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!isAdmin || locked}
+                              onChange={() => handleMatrixToggle(mod, role)}
+                              className="w-4 h-4 accent-blue-900 cursor-pointer disabled:opacity-50"
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Staff Accounts */}
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-blue-900" />
+              <h2 className="text-base font-semibold text-slate-900">
+                Staff accounts & department scope
+              </h2>
+            </div>
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              {staffList.length} staff
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {staffList.map((member) => (
+              <div
+                key={member.uid}
+                className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    {member.displayName}
+                    {member.uid === profile.uid ? ' (You)' : ''}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {member.email} · {member.departmentCode} ({member.department}) · {member.status}
+                  </p>
+                </div>
+
+                {isAdmin && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={member.departmentCode}
+                      onChange={(e) => {
+                        const d = departments.find((dep) => dep.code === e.target.value);
+                        onUpdateStaffMember(member, {
+                          departmentCode: e.target.value,
+                          department: d?.name || e.target.value,
+                        });
+                      }}
+                      className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      {departments.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {d.code} — {d.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={member.role}
+                      onChange={(e) =>
+                        onUpdateStaffMember(member, {
+                          role: e.target.value as UserRole,
+                        })
+                      }
+                      className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="admin">Admin</option>
+                      <option value="hod">HOD / Reviewer</option>
+                      <option value="faculty">Faculty</option>
+                      <option value="exam_cell">Exam Cell</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={member.uid === profile.uid}
+                      onClick={() =>
+                        onUpdateStaffMember(member, {
+                          status: member.status === 'active' ? 'inactive' : 'active',
+                        })
+                      }
+                      className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      {member.status === 'active' ? 'Deactivate' : 'Activate'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Audit Logs */}
+        {auditLogs.length > 0 && (
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-semibold text-slate-900">
+                Recent activity & audit log
+              </h2>
+            </div>
+            <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+              {auditLogs.slice(0, 25).map((log) => (
+                <div
+                  key={log.id}
+                  className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900">{log.action}</span>
+                    <span className="text-slate-600"> — {log.entityTitle}</span>
+                    {log.remarks && (
+                      <p className="text-slate-500 mt-0.5">{log.remarks}</p>
+                    )}
+                  </div>
+                  <span className="font-mono text-slate-500 shrink-0">
+                    {log.actorName} ({log.actorRole})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -91,28 +365,87 @@ export function AnalyticsAndStaff({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            OBE Coverage Analytics & Role Governance
+            Reports & duplicate audit
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Bloom’s Taxonomy distribution, Course Outcome coverage for NAAC/NBA audits, and staff permissions.
+            Bloom’s & CO distribution, subject question bank readiness, and cross-department duplicate check across the entire bank.
           </p>
         </div>
 
         <button
           type="button"
           onClick={exportSummaryCsv}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap shrink-0"
         >
           <Download className="w-4 h-4" />
-          <span>Export Report CSV</span>
+          <span>Export report CSV</span>
         </button>
       </div>
+
+      {/* Cross-Department Duplicate Scanner */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Cross-department duplicate check (whole bank)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Compares all {allBankQuestions.length} questions across IT, CS, CM, MA, and LN for identical or near-duplicate wording.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setScanExecuted(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <ScanSearch className="w-4 h-4 text-blue-900" />
+            <span>{scanExecuted ? 'Re-scan whole bank' : 'Run duplicate scan'}</span>
+          </button>
+        </div>
+
+        {scanExecuted && (
+          duplicatePairs.length === 0 ? (
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                Verified {allBankQuestions.length} questions across all departments: zero cross-department or within-subject duplicates found.
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Found {duplicatePairs.length} duplicate or high-similarity pair(s). Review and rephrase one entry in Question bank.
+                </span>
+              </div>
+              {duplicatePairs.map((pair, idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 border border-slate-200 rounded-lg text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between font-mono text-slate-500">
+                    <span>
+                      {pair.q1.deptCode}:{pair.q1.subjectCode} vs {pair.q2.deptCode}:{pair.q2.subjectCode}
+                    </span>
+                    <span className="font-semibold text-red-700">
+                      {pair.kind} ({Math.round(pair.similarity * 100)}%)
+                    </span>
+                  </div>
+                  <p className="text-slate-900">1) {pair.q1.questionText}</p>
+                  <p className="text-slate-600">2) {pair.q2.questionText}</p>
+                </div>
+              ))}
+            </div>
+          )
+        )}
+      </section>
 
       {/* Bloom's & CO Coverage */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <h2 className="text-base font-semibold text-slate-900">
-            Bloom’s Taxonomy Distribution
+            Bloom’s taxonomy distribution
           </h2>
           <div className="space-y-3">
             {bloomCounts.map((b) => (
@@ -134,7 +467,7 @@ export function AnalyticsAndStaff({
 
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <h2 className="text-base font-semibold text-slate-900">
-            Course Outcome (CO1–CO5) Coverage
+            Course outcome (CO1–CO5) coverage
           </h2>
           <div className="space-y-3">
             {coCounts.map((c) => (
@@ -157,19 +490,20 @@ export function AnalyticsAndStaff({
         </section>
       </div>
 
-      {/* Subject Bank Readiness Table */}
+      {/* Subject Bank Readiness */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200">
           <h2 className="text-base font-semibold text-slate-900">
-            Subject Question Bank Readiness
+            Subject question bank readiness
           </h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                <th className="py-3 px-4">Dept</th>
                 <th className="py-3 px-4">Code</th>
-                <th className="py-3 px-4">Subject Name</th>
+                <th className="py-3 px-4">Subject name</th>
                 <th className="py-3 px-4 text-right">Approved</th>
                 <th className="py-3 px-4 text-right">Total Qs</th>
                 <th className="py-3 px-4 text-right">Target</th>
@@ -183,6 +517,9 @@ export function AnalyticsAndStaff({
                 const subPapers = papers.filter((p) => p.subjectId === sub.id).length;
                 return (
                   <tr key={sub.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-600">
+                      {sub.deptCode}
+                    </td>
                     <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-900">
                       {sub.code}
                     </td>
@@ -206,130 +543,6 @@ export function AnalyticsAndStaff({
           </table>
         </div>
       </section>
-
-      {/* Staff Role Management (Admin & HOD) */}
-      {isReviewer && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-900" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Staff Accounts & Role Assignments
-              </h2>
-            </div>
-            <span className="text-xs text-slate-500 font-mono tabular-nums">
-              {staffList.length} registered staff
-            </span>
-          </div>
-
-          <div className="divide-y divide-slate-100">
-            {staffList.map((member) => (
-              <div
-                key={member.uid}
-                className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {member.displayName}
-                    {member.uid === profile.uid ? ' (You)' : ''}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {member.email} · {member.department} · {member.status}
-                  </p>
-                </div>
-
-                {isAdmin && (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <select
-                      value={member.role}
-                      onChange={(e) =>
-                        onUpdateStaffMember(member, {
-                          role: e.target.value as UserRole,
-                        })
-                      }
-                      className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                    >
-                      <option value="admin">Department Admin</option>
-                      <option value="hod">HOD / Reviewer</option>
-                      <option value="faculty">Course Faculty</option>
-                      <option value="exam_cell">Exam Cell</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      disabled={member.uid === profile.uid}
-                      onClick={() =>
-                        onUpdateStaffMember(member, {
-                          status: member.status === 'active' ? 'inactive' : 'active',
-                        })
-                      }
-                      className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      {member.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Role Governance Reference */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Shield className="w-4 h-4 text-blue-900" />
-          <h2 className="text-base font-semibold text-slate-900">
-            Hindustan IT Department Role Permission Matrix
-          </h2>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {(['admin', 'hod', 'faculty', 'exam_cell'] as UserRole[]).map((r) => {
-            const def = ROLE_DEFINITIONS[r];
-            return (
-              <div key={r} className="p-4 border border-slate-200 rounded-lg space-y-2">
-                <p className="text-sm font-semibold text-slate-900">{def.label}</p>
-                <p className="text-xs text-slate-600">{def.summary}</p>
-                <ul className="text-xs text-slate-700 space-y-1 pt-2 border-t border-slate-100">
-                  {def.permissions.map((p) => (
-                    <li key={p}>• {p}</li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Recent Audit Logs */}
-      {isReviewer && auditLogs.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200">
-            <h2 className="text-base font-semibold text-slate-900">
-              Recent Activity & Audit Log
-            </h2>
-          </div>
-          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-            {auditLogs.slice(0, 25).map((log) => (
-              <div
-                key={log.id}
-                className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-              >
-                <div>
-                  <span className="font-semibold text-slate-900">{log.action}</span>
-                  <span className="text-slate-600"> — {log.entityTitle}</span>
-                  {log.remarks && (
-                    <p className="text-slate-500 mt-0.5">{log.remarks}</p>
-                  )}
-                </div>
-                <span className="font-mono text-slate-500 shrink-0">
-                  {log.actorName} ({log.actorRole})
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

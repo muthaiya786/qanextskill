@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { generateDocId } from '../lib/firebase';
+import { computeTextSimilarity, normalizeQuestionText } from '../lib/rbac';
 import type {
   BloomLevel,
   CoCode,
@@ -31,6 +32,7 @@ interface QuestionBankStudioProps {
   effectiveRole: UserRole;
   subjects: Subject[];
   questions: Question[];
+  allBankQuestions: Question[];
   onSaveQuestion: (
     q: Omit<Question, 'createdAt' | 'updatedAt'>,
     isNew: boolean
@@ -50,7 +52,8 @@ const QUESTION_TYPES: Array<{ value: QuestionType; label: string; defaultMarks: 
   { value: 'ShortAnswer', label: 'Short Answer (2M)', defaultMarks: 2 },
   { value: 'Paragraph', label: 'Paragraph (5M)', defaultMarks: 5 },
   { value: 'Essay', label: 'Essay / Long Answer (10M)', defaultMarks: 10 },
-  { value: 'CaseStudy', label: 'Problem / Case Study', defaultMarks: 10 },
+  { value: 'Problem', label: 'Lab Problem (25M)', defaultMarks: 25 },
+  { value: 'CaseStudy', label: 'Case Study', defaultMarks: 10 },
   { value: 'MCQ', label: 'MCQ (1M)', defaultMarks: 1 },
   { value: 'FillBlanks', label: 'Fill in the Blanks', defaultMarks: 1 },
   { value: 'TrueFalse', label: 'True / False', defaultMarks: 1 },
@@ -67,6 +70,7 @@ const BLOOMS: BloomLevel[] = [
 ];
 const DIFFICULTIES: DifficultyLevel[] = ['Easy', 'Medium', 'Hard'];
 const COS: CoCode[] = ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'];
+const MATH_SYMBOLS = ['∫', '∑', '∏', '√', '∞', 'λ', 'Θ', 'Ω', '≤', '≥', '≠', '∈', '→'];
 
 interface AiDraftQuestion {
   topic: string;
@@ -78,6 +82,7 @@ interface AiDraftQuestion {
   alternativeAnswers: string;
   reference: string;
   selected: boolean;
+  duplicateMatch?: string | null;
 }
 
 export function QuestionBankStudio({
@@ -85,6 +90,7 @@ export function QuestionBankStudio({
   effectiveRole,
   subjects,
   questions,
+  allBankQuestions,
   onSaveQuestion,
   onDeleteQuestion,
   onReviewQuestion,
@@ -102,6 +108,7 @@ export function QuestionBankStudio({
     questions[0]?.id || ''
   );
   const [reviewRemark, setReviewRemark] = useState('');
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
   // Authoring Modal
   const [showEditor, setShowEditor] = useState(false);
@@ -166,6 +173,29 @@ export function QuestionBankStudio({
     filteredQuestions[0] ||
     null;
 
+  function findCrossDeptMatch(text: string, ignoreId?: string | null): Question | null {
+    const norm = normalizeQuestionText(text);
+    if (!norm) return null;
+    for (const existing of allBankQuestions) {
+      if (ignoreId && existing.id === ignoreId) continue;
+      const exNorm = existing.normalizedText || normalizeQuestionText(existing.questionText);
+      if (exNorm === norm) return existing;
+    }
+    return null;
+  }
+
+  function findCrossDeptSimilarity(text: string, ignoreId?: string | null): { match: Question; score: number } | null {
+    let best: { match: Question; score: number } | null = null;
+    for (const existing of allBankQuestions) {
+      if (ignoreId && existing.id === ignoreId) continue;
+      const score = computeTextSimilarity(text, existing.questionText);
+      if (score >= 0.8 && (!best || score > best.score)) {
+        best = { match: existing, score };
+      }
+    }
+    return best;
+  }
+
   function openNewEditor(prefill?: Partial<Question>) {
     const subId = prefill?.subjectId || (subjectFilter !== 'ALL' ? subjectFilter : subjects[0]?.id || '');
     setEditingId(null);
@@ -225,13 +255,28 @@ export function QuestionBankStudio({
 
   async function handleAiAnalyzeQuestion() {
     if (formText.trim().length < 5) {
-      setAiNotice('Enter at least 5 characters of question text first.');
+      setAiNotice('Enter at least 5 characters of question text before running AI tagging.');
       return;
     }
+
+    const exact = findCrossDeptMatch(formText, editingId);
+    if (exact) {
+      setDuplicateAlert(
+        `Duplicate question blocked: matches existing question in ${exact.deptCode} (${exact.subjectCode}). Rephrase the prompt to make it unique.`
+      );
+      return;
+    }
+
     const sub = subjects.find((s) => s.id === formSubjectId);
-    const existingForSub = questions
-      .filter((q) => q.subjectId === formSubjectId && q.id !== editingId)
-      .map((q) => ({ id: q.id, questionText: q.questionText }));
+    const existingSample = allBankQuestions
+      .filter((q) => q.id !== editingId)
+      .slice(0, 40)
+      .map((q) => ({
+        id: q.id,
+        deptCode: q.deptCode,
+        subjectCode: q.subjectCode,
+        questionText: q.questionText,
+      }));
 
     setAiAnalyzing(true);
     setAiNotice(null);
@@ -243,9 +288,9 @@ export function QuestionBankStudio({
         body: JSON.stringify({
           questionText: formText,
           marks: formMarks,
-          subjectName: sub ? `${sub.code} ${sub.name}` : 'Information Technology',
+          subjectName: sub ? `${sub.code} ${sub.name}` : 'Academic Course',
           courseOutcomes: sub?.courseOutcomes || [],
-          existingQuestions: existingForSub,
+          existingQuestions: existingSample,
         }),
       });
       const data = await res.json();
@@ -262,7 +307,7 @@ export function QuestionBankStudio({
         setFormMarkSplit(data.suggestedMarkSplit);
       }
       if (data.isNearDuplicate) {
-        setDuplicateAlert(`Potential duplicate detected: ${data.duplicateReason}`);
+        setDuplicateAlert(`Semantic duplicate warning: ${data.duplicateReason}`);
       }
       setAiNotice(data.rationale || 'AI updated Bloom’s level, CO mapping, and model answer.');
     } catch (err) {
@@ -275,9 +320,33 @@ export function QuestionBankStudio({
   async function handleSaveForm(targetStatus: QuestionStatus) {
     const sub = subjects.find((s) => s.id === formSubjectId);
     if (!sub) return;
-    if (formText.trim().length < 5 || !formTopic.trim()) return;
+    if (formText.trim().length < 5) {
+      setAiNotice('Question text must be at least 5 characters.');
+      return;
+    }
+    if (!formTopic.trim()) {
+      setAiNotice('Enter a topic name before saving.');
+      return;
+    }
     if (targetStatus !== 'Draft' && formModelAnswer.trim().length < 5) {
-      setAiNotice('Model Answer / Marking Scheme is required before submitting or approving.');
+      setAiNotice('Add a Model Answer / Marking Scheme before submitting or approving.');
+      return;
+    }
+
+    // Cross-department uniqueness enforcement
+    const exactMatch = findCrossDeptMatch(formText, editingId);
+    if (exactMatch) {
+      setDuplicateAlert(
+        `Rejected: this question matches an existing entry in ${exactMatch.deptCode} (${exactMatch.subjectCode} · "${exactMatch.topic}"). Edit the wording so every department stays unique.`
+      );
+      return;
+    }
+
+    const nearMatch = findCrossDeptSimilarity(formText, editingId);
+    if (nearMatch && !duplicateAlert) {
+      setDuplicateAlert(
+        `High similarity (${Math.round(nearMatch.score * 100)}%) with ${nearMatch.match.deptCode} (${nearMatch.match.subjectCode}): "${nearMatch.match.questionText.slice(0, 90)}...". Review wording or click Save again if genuinely distinct.`
+      );
       return;
     }
 
@@ -287,12 +356,14 @@ export function QuestionBankStudio({
       const id = existing ? existing.id : generateDocId('q');
       const payload: Omit<Question, 'createdAt' | 'updatedAt'> = {
         id,
+        deptCode: sub.deptCode,
         subjectId: sub.id,
         subjectCode: sub.code,
         unitNo: Number(formUnitNo),
         topic: formTopic.trim(),
         questionType: formType,
         questionText: formText.trim(),
+        normalizedText: normalizeQuestionText(formText),
         ...(formType === 'MCQ'
           ? {
               mcqOptions: formMcqOptions.map((o) => o.trim()).filter(Boolean).slice(0, 4),
@@ -360,17 +431,22 @@ export function QuestionBankStudio({
       }
       const list = Array.isArray(data.questions) ? data.questions : [];
       setAiDrafts(
-        list.map((item: Partial<AiDraftQuestion>) => ({
-          topic: item.topic || unit?.title || 'Core Topic',
-          questionText: item.questionText || '',
-          mcqOptions: Array.isArray(item.mcqOptions) ? item.mcqOptions : [],
-          correctOption: item.correctOption || '',
-          modelAnswer: item.modelAnswer || '',
-          markSplit: Array.isArray(item.markSplit) ? item.markSplit : [],
-          alternativeAnswers: item.alternativeAnswers || '',
-          reference: item.reference || '',
-          selected: true,
-        }))
+        list.map((item: Partial<AiDraftQuestion>) => {
+          const text = item.questionText || '';
+          const match = findCrossDeptMatch(text);
+          return {
+            topic: item.topic || unit?.title || 'Core Topic',
+            questionText: text,
+            mcqOptions: Array.isArray(item.mcqOptions) ? item.mcqOptions : [],
+            correctOption: item.correctOption || '',
+            modelAnswer: item.modelAnswer || '',
+            markSplit: Array.isArray(item.markSplit) ? item.markSplit : [],
+            alternativeAnswers: item.alternativeAnswers || '',
+            reference: item.reference || '',
+            selected: !match,
+            duplicateMatch: match ? `${match.deptCode} (${match.subjectCode})` : null,
+          };
+        })
       );
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Unable to generate questions.');
@@ -382,19 +458,29 @@ export function QuestionBankStudio({
   async function handleCommitAiDrafts(status: 'Draft' | 'Submitted' | 'Approved') {
     const sub = subjects.find((s) => s.id === aiSubjectId);
     if (!sub) return;
-    const chosen = aiDrafts.filter((d) => d.selected && d.questionText.trim().length >= 5);
-    if (chosen.length === 0) return;
+    const chosen = aiDrafts.filter(
+      (d) =>
+        d.selected &&
+        d.questionText.trim().length >= 5 &&
+        !findCrossDeptMatch(d.questionText)
+    );
+    if (chosen.length === 0) {
+      setAiError('All selected drafts either are empty or match an existing question across departments.');
+      return;
+    }
 
     setSavingAiDrafts(true);
     try {
       const items: Array<Omit<Question, 'createdAt' | 'updatedAt'>> = chosen.map((d) => ({
         id: generateDocId('qai'),
+        deptCode: sub.deptCode,
         subjectId: sub.id,
         subjectCode: sub.code,
         unitNo: aiUnitNo,
         topic: d.topic.slice(0, 150),
         questionType: aiType,
         questionText: d.questionText.slice(0, 3900),
+        normalizedText: normalizeQuestionText(d.questionText),
         ...(aiType === 'MCQ'
           ? {
               mcqOptions: d.mcqOptions.slice(0, 4),
@@ -425,6 +511,7 @@ export function QuestionBankStudio({
 
   function handleCsvExport() {
     const header = [
+      'DeptCode',
       'SubjectCode',
       'Unit',
       'Topic',
@@ -438,6 +525,7 @@ export function QuestionBankStudio({
       'Status',
     ];
     const rows = filteredQuestions.map((q) => [
+      q.deptCode,
       q.subjectCode,
       String(q.unitNo),
       q.topic,
@@ -450,31 +538,37 @@ export function QuestionBankStudio({
       `"${q.modelAnswer.replace(/"/g, '""')}"`,
       q.status,
     ]);
-    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csv = '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Hindustan_IT_QuestionBank.csv`;
+    a.download = `Hindustan_QuestionBank.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   async function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    const targetSub =
-      subjects.find((s) => s.id === subjectFilter) || subjects[0];
+    const targetSub = subjects.find((s) => s.id === subjectFilter) || subjects[0];
     if (!file || !targetSub) return;
+    setImportFeedback(null);
 
     const text = await file.text();
     const lines = text
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    if (lines.length < 2) return;
+    if (lines.length < 2) {
+      setImportFeedback('CSV file must include a header row and at least one question row.');
+      return;
+    }
 
     const imported: Array<Omit<Question, 'createdAt' | 'updatedAt'>> = [];
-    for (let i = 1; i < Math.min(lines.length, 31); i++) {
+    let skippedDupes = 0;
+    const seenBatchNorms = new Set<string>();
+
+    for (let i = 1; i < Math.min(lines.length, 51); i++) {
       const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim());
       if (cols.length < 6) continue;
       const unitNo = Math.min(Math.max(Number(cols[0]) || 1, 1), 5);
@@ -482,7 +576,7 @@ export function QuestionBankStudio({
       const qType: QuestionType = QUESTION_TYPES.some((t) => t.value === cols[2])
         ? (cols[2] as QuestionType)
         : 'ShortAnswer';
-      const marks = Math.min(Math.max(Number(cols[3]) || 2, 1), 20);
+      const marks = Math.min(Math.max(Number(cols[3]) || 2, 1), 25);
       const diff: DifficultyLevel = DIFFICULTIES.includes(cols[4] as DifficultyLevel)
         ? (cols[4] as DifficultyLevel)
         : 'Medium';
@@ -494,14 +588,23 @@ export function QuestionBankStudio({
       const ans = cols[8] || 'Model answer pending update.';
       if (qText.length < 5) continue;
 
+      const norm = normalizeQuestionText(qText);
+      if (findCrossDeptMatch(qText) || seenBatchNorms.has(norm)) {
+        skippedDupes++;
+        continue;
+      }
+      seenBatchNorms.add(norm);
+
       imported.push({
         id: generateDocId('qcsv'),
+        deptCode: targetSub.deptCode,
         subjectId: targetSub.id,
         subjectCode: targetSub.code,
         unitNo,
         topic,
         questionType: qType,
         questionText: qText,
+        normalizedText: norm,
         marks,
         difficulty: diff,
         bloomLevel: bloom,
@@ -514,22 +617,27 @@ export function QuestionBankStudio({
         createdByName: profile.displayName,
       });
     }
+
     if (imported.length > 0) {
       await onBulkImportQuestions(imported);
     }
+    setImportFeedback(
+      `Imported ${imported.length} unique question(s) into ${targetSub.code}. ${
+        skippedDupes > 0 ? `Skipped ${skippedDupes} duplicate(s) already present across departments.` : ''
+      }`
+    );
     e.target.value = '';
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Question Bank & Answer Key Studio
+            Question bank & answer keys
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Author CO-mapped questions paired with marking schemes, AI Bloom’s tagging, and HOD moderation.
+            Department-scoped questions with cross-department uniqueness checks, Unicode Tamil/Hindi/Math support, and HOD approval.
           </p>
         </div>
 
@@ -554,7 +662,7 @@ export function QuestionBankStudio({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Manual</span>
+            <span>Add question</span>
           </button>
           <button
             type="button"
@@ -565,15 +673,21 @@ export function QuestionBankStudio({
               setShowAiModal(true);
             }}
             disabled={subjects.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-50"
           >
             <Sparkles className="w-4 h-4" />
-            <span>AI Generate Questions</span>
+            <span>AI draft questions</span>
           </button>
         </div>
       </div>
 
-      {/* Filters Bar */}
+      {importFeedback && (
+        <div className="p-3.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-800">
+          {importFeedback}
+        </div>
+      )}
+
+      {/* Filters */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
         <div className="lg:col-span-2 relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -581,7 +695,7 @@ export function QuestionBankStudio({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search question text or topic..."
+            placeholder="Search question text, topic, or code..."
             className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
           />
         </div>
@@ -590,7 +704,7 @@ export function QuestionBankStudio({
           onChange={(e) => setSubjectFilter(e.target.value)}
           className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
         >
-          <option value="ALL">All Subjects</option>
+          <option value="ALL">All visible subjects</option>
           {subjects.map((s) => (
             <option key={s.id} value={s.id}>
               {s.code} · {s.name}
@@ -602,7 +716,7 @@ export function QuestionBankStudio({
           onChange={(e) => setUnitFilter(e.target.value)}
           className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
         >
-          <option value="ALL">All Units</option>
+          <option value="ALL">All units</option>
           {[1, 2, 3, 4, 5].map((u) => (
             <option key={u} value={String(u)}>
               Unit {u}
@@ -614,7 +728,7 @@ export function QuestionBankStudio({
           onChange={(e) => setTypeFilter(e.target.value)}
           className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
         >
-          <option value="ALL">All Types</option>
+          <option value="ALL">All types</option>
           {QUESTION_TYPES.map((t) => (
             <option key={t.value} value={t.value}>
               {t.label}
@@ -626,7 +740,7 @@ export function QuestionBankStudio({
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
         >
-          <option value="ALL">All Statuses</option>
+          <option value="ALL">All statuses</option>
           <option value="Draft">Draft</option>
           <option value="Submitted">Submitted</option>
           <option value="Approved">Approved</option>
@@ -634,12 +748,11 @@ export function QuestionBankStudio({
         </select>
       </div>
 
-      {/* Master-Detail Workspace */}
+      {/* Master-Detail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left List */}
         <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
-            <span>{filteredQuestions.length} questions matching filters</span>
+            <span>{filteredQuestions.length} questions</span>
             <span className="font-mono tabular-nums">
               {filteredQuestions.filter((q) => q.status === 'Approved').length} approved
             </span>
@@ -648,7 +761,7 @@ export function QuestionBankStudio({
           <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
             {filteredQuestions.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-500">
-                No questions found. Use “AI Generate Questions” or “Add Manual” to build this subject bank.
+                No questions match your filters. Use “Add question” or “AI draft questions” to populate this subject.
               </div>
             ) : (
               filteredQuestions.map((q) => {
@@ -667,7 +780,7 @@ export function QuestionBankStudio({
                   >
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                       <span className="font-mono">
-                        {q.subjectCode} · U{q.unitNo} · {q.marks}M · {q.coCode} · {q.bloomLevel}
+                        {q.subjectCode} ({q.deptCode}) · U{q.unitNo} · {q.marks}M · {q.coCode}
                       </span>
                       <StatusText status={q.status} />
                     </div>
@@ -675,7 +788,7 @@ export function QuestionBankStudio({
                       {q.questionText}
                     </p>
                     <p className="text-xs text-slate-500 mt-1.5">
-                      {q.topic} · {q.difficulty} · Used {q.usageCount}x
+                      {q.topic} · {q.bloomLevel} · {q.difficulty} · Used {q.usageCount}x
                     </p>
                   </button>
                 );
@@ -684,18 +797,21 @@ export function QuestionBankStudio({
           </div>
         </div>
 
-        {/* Right Detail Inspector */}
         <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6">
           {!selectedQuestion ? (
             <div className="py-16 text-center text-sm text-slate-500">
-              Select a question from the list to inspect its full prompt, model answer, and marking scheme.
+              Select a question to inspect its full prompt, model answer, and marking points.
             </div>
           ) : (
             <div className="space-y-5">
               <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
                 <div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono">
-                    <span>{selectedQuestion.subjectCode}</span>
+                    <span className="font-semibold text-blue-900">
+                      {selectedQuestion.subjectCode}
+                    </span>
+                    <span>·</span>
+                    <span>Dept {selectedQuestion.deptCode}</span>
                     <span>·</span>
                     <span>Unit {selectedQuestion.unitNo}</span>
                     <span>·</span>
@@ -704,11 +820,9 @@ export function QuestionBankStudio({
                     <span>{selectedQuestion.marks} Marks</span>
                     <span>·</span>
                     <span>{selectedQuestion.coCode}</span>
-                    <span>·</span>
-                    <span>{selectedQuestion.bloomLevel}</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    Topic: {selectedQuestion.topic} · By {selectedQuestion.createdByName}
+                    Topic: {selectedQuestion.topic} · {selectedQuestion.bloomLevel} · {selectedQuestion.difficulty}
                   </p>
                 </div>
                 <StatusText status={selectedQuestion.status} />
@@ -716,7 +830,7 @@ export function QuestionBankStudio({
 
               <div>
                 <h3 className="text-xs font-semibold text-slate-500 mb-1.5">
-                  Question Prompt
+                  Question prompt
                 </h3>
                 <p className="text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
                   {selectedQuestion.questionText}
@@ -736,7 +850,7 @@ export function QuestionBankStudio({
                         {opt}
                         {selectedQuestion.correctOption === opt && (
                           <span className="ml-2 text-emerald-700 font-medium">
-                            — Correct Answer
+                            — Correct answer
                           </span>
                         )}
                       </li>
@@ -747,7 +861,7 @@ export function QuestionBankStudio({
 
               <div className="pt-4 border-t border-slate-100">
                 <h3 className="text-xs font-semibold text-slate-500 mb-1.5">
-                  Model Answer & Examiner Key
+                  Model answer & marking scheme
                 </h3>
                 <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
                   {selectedQuestion.modelAnswer || 'No model answer added yet.'}
@@ -767,21 +881,15 @@ export function QuestionBankStudio({
                     ))}
                   </div>
                 )}
-                {selectedQuestion.reference && (
-                  <p className="text-xs text-slate-500 mt-2">
-                    Reference: {selectedQuestion.reference}
-                  </p>
-                )}
               </div>
 
               {selectedQuestion.reviewRemarks && (
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                  <span className="font-semibold">Reviewer Remarks: </span>
+                  <span className="font-semibold">Reviewer remarks: </span>
                   {selectedQuestion.reviewRemarks}
                 </div>
               )}
 
-              {/* Actions */}
               <div className="pt-4 border-t border-slate-200 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {(isReviewer ||
@@ -793,7 +901,7 @@ export function QuestionBankStudio({
                       onClick={() => openEditEditor(selectedQuestion)}
                       className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
                     >
-                      Edit Question & Key
+                      Edit question & key
                     </button>
                   )}
 
@@ -802,13 +910,13 @@ export function QuestionBankStudio({
                     onClick={() =>
                       openNewEditor({
                         ...selectedQuestion,
-                        questionText: `${selectedQuestion.questionText} (Variant)`,
+                        questionText: `${selectedQuestion.questionText} (Revised variant)`,
                       })
                     }
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    <span>Duplicate</span>
+                    <span>Clone variant</span>
                   </button>
 
                   {selectedQuestion.createdBy === profile.uid &&
@@ -822,7 +930,7 @@ export function QuestionBankStudio({
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        <span>Submit for Approval</span>
+                        <span>Submit for approval</span>
                       </button>
                     )}
 
@@ -847,7 +955,7 @@ export function QuestionBankStudio({
                       type="text"
                       value={reviewRemark}
                       onChange={(e) => setReviewRemark(e.target.value)}
-                      placeholder="Optional scrutiny remark (required if rejecting)..."
+                      placeholder="Optional approval note or required rejection remark..."
                       className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                     />
                     <div className="flex items-center gap-2">
@@ -863,7 +971,7 @@ export function QuestionBankStudio({
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Approve Question</span>
+                        <span>Approve question</span>
                       </button>
                       <button
                         type="button"
@@ -871,13 +979,13 @@ export function QuestionBankStudio({
                           onReviewQuestion(
                             selectedQuestion,
                             'Rejected',
-                            reviewRemark || 'Please refine question clarity or marking scheme.'
+                            reviewRemark || 'Please refine clarity or marking scheme.'
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
                       >
                         <XCircle className="w-3.5 h-3.5" />
-                        <span>Reject with Remarks</span>
+                        <span>Reject with remarks</span>
                       </button>
                     </div>
                   </div>
@@ -888,13 +996,13 @@ export function QuestionBankStudio({
         </div>
       </div>
 
-      {/* Manual / AI-Assisted Question Editor Modal */}
+      {/* Editor Modal */}
       {showEditor && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-slate-900">
-                {editingId ? 'Edit Question & Answer Key' : 'Author Question & Answer Key'}
+                {editingId ? 'Edit question & answer key' : 'Author question & answer key'}
               </h2>
               <button
                 type="button"
@@ -903,7 +1011,7 @@ export function QuestionBankStudio({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-60"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>{aiAnalyzing ? 'Analyzing...' : 'AI Auto-Tag & Draft Key'}</span>
+                <span>{aiAnalyzing ? 'Analyzing...' : 'AI auto-tag & draft key'}</span>
               </button>
             </div>
 
@@ -913,7 +1021,7 @@ export function QuestionBankStudio({
               </div>
             )}
             {duplicateAlert && (
-              <div className="p-3 text-xs bg-amber-50 border border-amber-200 rounded-lg text-amber-900 flex items-start gap-2">
+              <div className="p-3 text-xs bg-red-50 border border-red-200 rounded-lg text-red-900 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{duplicateAlert}</span>
               </div>
@@ -938,7 +1046,7 @@ export function QuestionBankStudio({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Unit Number
+                  Unit number
                 </label>
                 <select
                   value={formUnitNo}
@@ -969,7 +1077,7 @@ export function QuestionBankStudio({
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Question Type
+                  Question type
                 </label>
                 <select
                   value={formType}
@@ -1019,7 +1127,7 @@ export function QuestionBankStudio({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Bloom’s Level
+                  Bloom’s level
                 </label>
                 <select
                   value={formBloom}
@@ -1035,7 +1143,7 @@ export function QuestionBankStudio({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Course Outcome
+                  Course outcome
                 </label>
                 <select
                   value={formCo}
@@ -1052,13 +1160,30 @@ export function QuestionBankStudio({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Question Text
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-medium text-slate-700">
+                  Question text (supports Tamil, Hindi, and Math Unicode)
+                </label>
+                <div className="flex flex-wrap gap-1">
+                  {MATH_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => setFormText((prev) => prev + sym)}
+                      className="px-1.5 py-0.5 text-xs font-mono border border-slate-200 rounded hover:bg-slate-100"
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <textarea
                 rows={3}
                 value={formText}
-                onChange={(e) => setFormText(e.target.value)}
+                onChange={(e) => {
+                  setFormText(e.target.value);
+                  setDuplicateAlert(null);
+                }}
                 placeholder="Write the complete academic question..."
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
               />
@@ -1085,7 +1210,7 @@ export function QuestionBankStudio({
                 ))}
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Correct Option Text
+                    Correct option text
                   </label>
                   <input
                     type="text"
@@ -1100,7 +1225,7 @@ export function QuestionBankStudio({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Model Answer / Marking Key (required for submission)
+                Model answer / marking key (required before submission)
               </label>
               <textarea
                 rows={3}
@@ -1114,7 +1239,7 @@ export function QuestionBankStudio({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-slate-700">
-                  Key Points & Mark Split
+                  Key points & mark split
                 </label>
                 <button
                   type="button"
@@ -1123,7 +1248,7 @@ export function QuestionBankStudio({
                   }
                   className="text-xs text-blue-900 font-medium hover:underline"
                 >
-                  + Add Point
+                  + Add point
                 </button>
               </div>
               {formMarkSplit.map((ms, idx) => (
@@ -1136,7 +1261,7 @@ export function QuestionBankStudio({
                       next[idx].point = e.target.value;
                       setFormMarkSplit(next);
                     }}
-                    placeholder="Evaluation criterion (e.g. Diagram, Formula)"
+                    placeholder="Evaluation criterion"
                     className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                   />
                   <input
@@ -1158,25 +1283,25 @@ export function QuestionBankStudio({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Formula / Code Snippet (optional)
+                  Formula / expression (optional)
                 </label>
                 <input
                   type="text"
                   value={formEquation}
                   onChange={(e) => setFormEquation(e.target.value)}
-                  placeholder="e.g. T(n) = 2T(n/2) + O(n)"
+                  placeholder="e.g. ∫₀^∞ x⁴ e^(-x) dx = 24"
                   className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Textbook Reference (optional)
+                  Textbook reference (optional)
                 </label>
                 <input
                   type="text"
                   value={formRef}
                   onChange={(e) => setFormRef(e.target.value)}
-                  placeholder="Textbook & page/chapter"
+                  placeholder="Textbook & chapter"
                   className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
@@ -1196,24 +1321,24 @@ export function QuestionBankStudio({
                 onClick={() => handleSaveForm('Draft')}
                 className="px-4 py-2 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
               >
-                Save as Draft
+                Save as draft
               </button>
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => handleSaveForm('Submitted')}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                className="px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
               >
-                Submit for Review
+                Submit for approval
               </button>
               {isReviewer && (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => handleSaveForm('Approved')}
-                  className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
+                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
                 >
-                  Save & Approve
+                  Save & approve
                 </button>
               )}
             </div>
@@ -1221,17 +1346,17 @@ export function QuestionBankStudio({
         </div>
       )}
 
-      {/* AI Batch Question Generator Modal */}
+      {/* AI Batch Modal */}
       {showAiModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  AI Question & Marking Scheme Generator
+                  AI question & marking scheme generator
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Uses syllabus topics and CO alignment to draft university-grade IT questions and keys.
+                  Automatically screens generated drafts against all departments to block duplicates.
                 </p>
               </div>
               <button
@@ -1329,7 +1454,7 @@ export function QuestionBankStudio({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Bloom’s Target
+                  Bloom’s target
                 </label>
                 <select
                   value={aiBloom}
@@ -1377,10 +1502,10 @@ export function QuestionBankStudio({
                 <button
                   type="submit"
                   disabled={aiGenerating}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-60"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-60"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>{aiGenerating ? 'Drafting with AI...' : 'Generate Drafts'}</span>
+                  <span>{aiGenerating ? 'Drafting...' : 'Generate candidate drafts'}</span>
                 </button>
               </div>
             </form>
@@ -1394,7 +1519,7 @@ export function QuestionBankStudio({
             {aiDrafts.length > 0 && (
               <div className="space-y-4">
                 <p className="text-xs font-medium text-slate-600">
-                  Review and select drafts to import into your Question Bank:
+                  Review and select unique drafts to save into your question bank:
                 </p>
                 {aiDrafts.map((d, idx) => (
                   <div
@@ -1404,6 +1529,7 @@ export function QuestionBankStudio({
                     <div className="flex items-start gap-3">
                       <input
                         type="checkbox"
+                        disabled={Boolean(d.duplicateMatch)}
                         checked={d.selected}
                         onChange={(e) => {
                           const next = [...aiDrafts];
@@ -1413,14 +1539,21 @@ export function QuestionBankStudio({
                         className="mt-1"
                       />
                       <div className="flex-1 space-y-1.5">
-                        <p className="text-xs font-mono text-slate-500">
-                          {d.topic} · {aiMarks}M · {aiBloom} · {aiCo}
-                        </p>
+                        <div className="flex items-center justify-between text-xs font-mono text-slate-500">
+                          <span>
+                            {d.topic} · {aiMarks}M · {aiBloom} · {aiCo}
+                          </span>
+                          {d.duplicateMatch && (
+                            <span className="text-red-700 font-semibold">
+                              Blocked: duplicate in {d.duplicateMatch}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-sm font-medium text-slate-900">
                           {d.questionText}
                         </p>
                         <p className="text-xs text-slate-600">
-                          <span className="font-semibold">Model Answer: </span>
+                          <span className="font-semibold">Model answer: </span>
                           {d.modelAnswer}
                         </p>
                       </div>
@@ -1435,24 +1568,24 @@ export function QuestionBankStudio({
                     onClick={() => handleCommitAiDrafts('Draft')}
                     className="px-4 py-2 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
                   >
-                    Save Selected as Drafts
+                    Save as drafts
                   </button>
                   <button
                     type="button"
                     disabled={savingAiDrafts}
                     onClick={() => handleCommitAiDrafts('Submitted')}
-                    className="px-4 py-2 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                    className="px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
                   >
-                    Save & Submit for Review
+                    Save & submit for approval
                   </button>
                   {isReviewer && (
                     <button
                       type="button"
                       disabled={savingAiDrafts}
                       onClick={() => handleCommitAiDrafts('Approved')}
-                      className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
+                      className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
                     >
-                      Save & Approve
+                      Save & approve
                     </button>
                   )}
                 </div>
@@ -1483,9 +1616,7 @@ function StatusText({ status }: { status: QuestionStatus }) {
     );
   }
   if (status === 'Submitted') {
-    return (
-      <span className="text-xs font-medium text-amber-700">Submitted</span>
-    );
+    return <span className="text-xs font-medium text-amber-700">Submitted</span>;
   }
   return <span className="text-xs font-medium text-slate-500">Draft</span>;
 }

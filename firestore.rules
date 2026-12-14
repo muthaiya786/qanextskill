@@ -60,11 +60,11 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidUser(data, userId) {
       return data.keys().hasAll([
-          'uid', 'displayName', 'email', 'role', 'department',
+          'uid', 'displayName', 'email', 'role', 'departmentCode', 'department',
           'assignedSubjectIds', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'role', 'designation', 'department',
+          'uid', 'displayName', 'email', 'role', 'designation', 'departmentCode', 'department',
           'assignedSubjectIds', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -73,6 +73,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.role in ['admin', 'hod', 'faculty', 'exam_cell']
         && (!('designation' in data) || (data.designation is string && data.designation.size() <= 100))
+        && data.departmentCode is string && data.departmentCode.size() >= 2 && data.departmentCode.size() <= 10
         && data.department is string && data.department.size() >= 2 && data.department.size() <= 100
         && data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 20
         && (data.assignedSubjectIds.size() == 0 || (data.assignedSubjectIds[0] is string && data.assignedSubjectIds[0].size() <= 128))
@@ -83,26 +84,29 @@ service cloud.firestore {
 
     function isValidSubject(data, subjectId) {
       return data.keys().hasAll([
-          'id', 'code', 'name', 'programme', 'degree', 'semester', 'regulation',
+          'id', 'deptCode', 'code', 'syllabusCode', 'name', 'programme', 'degree', 'semester', 'regulation',
           'credits', 'subjectType', 'academicYear', 'assignedFacultyIds',
           'syllabusLocked', 'courseOutcomes', 'units', 'minQuestionThreshold',
           'status', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'code', 'name', 'programme', 'degree', 'semester', 'regulation',
-          'credits', 'subjectType', 'academicYear', 'assignedFacultyIds',
+          'id', 'deptCode', 'code', 'syllabusCode', 'name', 'programme', 'degree', 'semester', 'regulation',
+          'credits', 'subjectType', 'isCommonLanguage', 'academicYear', 'assignedFacultyIds',
           'syllabusLocked', 'courseOutcomes', 'units', 'minQuestionThreshold',
           'status', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == subjectId
+        && data.deptCode is string && data.deptCode.size() >= 2 && data.deptCode.size() <= 10
         && data.code is string && data.code.size() >= 2 && data.code.size() <= 20
+        && data.syllabusCode is string && data.syllabusCode.size() >= 4 && data.syllabusCode.size() <= 40
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
         && data.programme in ['UG', 'PG']
         && data.degree is string && data.degree.size() >= 2 && data.degree.size() <= 60
         && data.semester is int && data.semester >= 1 && data.semester <= 8
         && data.regulation is string && data.regulation.size() >= 2 && data.regulation.size() <= 30
         && data.credits is int && data.credits >= 1 && data.credits <= 10
-        && data.subjectType in ['Theory', 'Practical']
+        && data.subjectType in ['Core', 'Elective', 'Language', 'Practical']
+        && (!('isCommonLanguage' in data) || data.isCommonLanguage is bool)
         && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
         && data.assignedFacultyIds is list && data.assignedFacultyIds.size() <= 15
         && (data.assignedFacultyIds.size() == 0 || (data.assignedFacultyIds[0] is string && data.assignedFacultyIds[0].size() <= 128))
@@ -120,26 +124,28 @@ service cloud.firestore {
 
     function isValidQuestion(data, questionId) {
       return data.keys().hasAll([
-          'id', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
+          'id', 'deptCode', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
           'questionText', 'marks', 'difficulty', 'bloomLevel', 'coCode',
           'modelAnswer', 'markSplit', 'status', 'usageCount',
           'createdBy', 'createdByName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
-          'questionText', 'mcqOptions', 'correctOption', 'marks', 'difficulty',
+          'id', 'deptCode', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
+          'questionText', 'normalizedText', 'mcqOptions', 'correctOption', 'marks', 'difficulty',
           'bloomLevel', 'coCode', 'eitherOrPairCode', 'modelAnswer', 'markSplit',
-          'alternativeAnswers', 'reference', 'equationLatex', 'status',
+          'alternativeAnswers', 'reference', 'equationLatex', 'diagramNote', 'status',
           'reviewRemarks', 'usageCount', 'lastUsedAt', 'createdBy',
           'createdByName', 'reviewedBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == questionId
+        && data.deptCode is string && data.deptCode.size() >= 2 && data.deptCode.size() <= 10
         && isValidId(data.subjectId)
         && data.subjectCode is string && data.subjectCode.size() >= 2 && data.subjectCode.size() <= 20
         && data.unitNo is int && data.unitNo >= 1 && data.unitNo <= 8
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160
-        && data.questionType in ['MCQ', 'FillBlanks', 'TrueFalse', 'MatchFollowing', 'ShortAnswer', 'Paragraph', 'Essay', 'CaseStudy']
+        && data.questionType in ['MCQ', 'FillBlanks', 'TrueFalse', 'MatchFollowing', 'ShortAnswer', 'Paragraph', 'Essay', 'CaseStudy', 'Problem']
         && data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 4000
+        && (!('normalizedText' in data) || (data.normalizedText is string && data.normalizedText.size() <= 4000))
         && (!('mcqOptions' in data) || (data.mcqOptions is list && data.mcqOptions.size() <= 4 && (data.mcqOptions.size() == 0 || data.mcqOptions[0] is string)))
         && (!('correctOption' in data) || (data.correctOption is string && data.correctOption.size() <= 200))
         && data.marks is int && data.marks >= 1 && data.marks <= 25
@@ -153,6 +159,7 @@ service cloud.firestore {
         && (!('alternativeAnswers' in data) || (data.alternativeAnswers is string && data.alternativeAnswers.size() <= 1500))
         && (!('reference' in data) || (data.reference is string && data.reference.size() <= 300))
         && (!('equationLatex' in data) || (data.equationLatex is string && data.equationLatex.size() <= 1000))
+        && (!('diagramNote' in data) || (data.diagramNote is string && data.diagramNote.size() <= 500))
         && data.status in ['Draft', 'Submitted', 'Approved', 'Rejected']
         && (!('reviewRemarks' in data) || (data.reviewRemarks is string && data.reviewRemarks.size() <= 1000))
         && data.usageCount is int && data.usageCount >= 0 && data.usageCount <= 10000
@@ -166,19 +173,22 @@ service cloud.firestore {
 
     function isValidBlueprint(data, blueprintId) {
       return data.keys().hasAll([
-          'id', 'name', 'programme', 'subjectId', 'examType', 'maxMarks',
+          'id', 'name', 'deptCode', 'programme', 'subjectId', 'subjectCode', 'subjectType', 'examType', 'maxMarks',
           'duration', 'sections', 'difficultyMix', 'createdBy',
           'createdByName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'programme', 'subjectId', 'examType', 'maxMarks',
+          'id', 'name', 'deptCode', 'programme', 'subjectId', 'subjectCode', 'subjectType', 'examType', 'maxMarks',
           'duration', 'sections', 'difficultyMix', 'unitDistribution',
           'createdBy', 'createdByName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == blueprintId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.deptCode is string && data.deptCode.size() >= 2 && data.deptCode.size() <= 10
         && data.programme in ['UG', 'PG']
         && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.subjectCode is string && data.subjectCode.size() >= 2 && data.subjectCode.size() <= 20
+        && data.subjectType in ['Core', 'Elective', 'Language', 'Practical']
         && data.examType in ['Internal I', 'Internal II', 'Model Exam', 'Semester Exam']
         && data.maxMarks is int && data.maxMarks >= 10 && data.maxMarks <= 200
         && data.duration is string && data.duration.size() >= 2 && data.duration.size() <= 60
@@ -194,14 +204,14 @@ service cloud.firestore {
 
     function isValidPaper(data, paperId) {
       return data.keys().hasAll([
-          'id', 'title', 'blueprintId', 'subjectId', 'subjectCode', 'subjectName',
+          'id', 'title', 'blueprintId', 'deptCode', 'subjectId', 'subjectCode', 'subjectName', 'syllabusCode',
           'programme', 'degree', 'semester', 'regulation', 'academicYear',
           'examType', 'examMonthYear', 'duration', 'maxMarks', 'setCode',
           'instructions', 'generationMode', 'sections', 'status', 'version',
           'downloadCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'title', 'blueprintId', 'subjectId', 'subjectCode', 'subjectName',
+          'id', 'title', 'blueprintId', 'deptCode', 'subjectId', 'subjectCode', 'subjectName', 'syllabusCode',
           'programme', 'degree', 'semester', 'regulation', 'academicYear',
           'examType', 'examMonthYear', 'duration', 'maxMarks', 'setCode',
           'instructions', 'generationMode', 'sections', 'status', 'reviewRemarks',
@@ -212,9 +222,11 @@ service cloud.firestore {
         && isValidId(data.id) && data.id == paperId
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
         && isValidId(data.blueprintId)
+        && data.deptCode is string && data.deptCode.size() >= 2 && data.deptCode.size() <= 10
         && isValidId(data.subjectId)
         && data.subjectCode is string && data.subjectCode.size() >= 2 && data.subjectCode.size() <= 20
         && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 160
+        && data.syllabusCode is string && data.syllabusCode.size() >= 4 && data.syllabusCode.size() <= 40
         && data.programme in ['UG', 'PG']
         && data.degree is string && data.degree.size() >= 2 && data.degree.size() <= 60
         && data.semester is int && data.semester >= 1 && data.semester <= 8
@@ -247,15 +259,16 @@ service cloud.firestore {
 
     function isValidAuditLog(data, logId) {
       return data.keys().hasAll([
-          'id', 'entityType', 'entityId', 'entityTitle', 'action',
+          'id', 'deptCode', 'entityType', 'entityId', 'entityTitle', 'action',
           'remarks', 'actorUid', 'actorName', 'actorRole', 'timestamp'
         ])
         && data.keys().hasOnly([
-          'id', 'entityType', 'entityId', 'entityTitle', 'action',
+          'id', 'deptCode', 'entityType', 'entityId', 'entityTitle', 'action',
           'remarks', 'actorUid', 'actorName', 'actorRole', 'timestamp'
         ])
         && isValidId(data.id) && data.id == logId
-        && data.entityType in ['paper', 'question', 'subject', 'user']
+        && data.deptCode is string && data.deptCode.size() >= 2 && data.deptCode.size() <= 10
+        && data.entityType in ['paper', 'question', 'subject', 'user', 'permissions']
         && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
         && data.entityTitle is string && data.entityTitle.size() >= 1 && data.entityTitle.size() <= 200
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
@@ -268,14 +281,15 @@ service cloud.firestore {
 
     function isValidNotification(data, notifId) {
       return data.keys().hasAll([
-          'id', 'recipientUid', 'targetRole', 'title', 'message',
+          'id', 'deptCode', 'recipientUid', 'targetRole', 'title', 'message',
           'category', 'isRead', 'createdBy', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'recipientUid', 'targetRole', 'title', 'message',
+          'id', 'deptCode', 'recipientUid', 'targetRole', 'title', 'message',
           'category', 'relatedId', 'isRead', 'createdBy', 'createdAt'
         ])
         && isValidId(data.id) && data.id == notifId
+        && data.deptCode is string && data.deptCode.size() >= 2 && data.deptCode.size() <= 10
         && data.recipientUid is string && data.recipientUid.size() <= 128
         && data.targetRole in ['all', 'admin', 'hod', 'faculty', 'exam_cell']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
@@ -313,7 +327,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'role', 'designation', 'department', 'assignedSubjectIds', 'status', 'updatedAt'
+            'displayName', 'role', 'designation', 'departmentCode', 'department', 'assignedSubjectIds', 'status', 'updatedAt'
           ])) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'designation', 'updatedAt'
@@ -347,8 +361,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isStaffReviewer() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'code', 'name', 'programme', 'degree', 'semester', 'regulation', 'credits',
-            'subjectType', 'academicYear', 'assignedFacultyIds', 'syllabusLocked',
+            'deptCode', 'code', 'syllabusCode', 'name', 'programme', 'degree', 'semester', 'regulation', 'credits',
+            'subjectType', 'isCommonLanguage', 'academicYear', 'assignedFacultyIds', 'syllabusLocked',
             'courseOutcomes', 'units', 'minQuestionThreshold', 'status', 'updatedAt'
           ])) ||
           (isFaculty()
@@ -392,10 +406,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isStaffReviewer() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType', 'questionText',
-            'mcqOptions', 'correctOption', 'marks', 'difficulty', 'bloomLevel', 'coCode',
+            'deptCode', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType', 'questionText',
+            'normalizedText', 'mcqOptions', 'correctOption', 'marks', 'difficulty', 'bloomLevel', 'coCode',
             'eitherOrPairCode', 'modelAnswer', 'markSplit', 'alternativeAnswers',
-            'reference', 'equationLatex', 'status', 'reviewRemarks', 'reviewedBy',
+            'reference', 'equationLatex', 'diagramNote', 'status', 'reviewRemarks', 'reviewedBy',
             'usageCount', 'lastUsedAt', 'updatedAt'
           ])) ||
           (isFaculty()
@@ -403,9 +417,9 @@ service cloud.firestore {
             && existing().status in ['Draft', 'Rejected']
             && incoming().status in ['Draft', 'Submitted']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'unitNo', 'topic', 'questionType', 'questionText', 'mcqOptions', 'correctOption',
+              'deptCode', 'unitNo', 'topic', 'questionType', 'questionText', 'normalizedText', 'mcqOptions', 'correctOption',
               'marks', 'difficulty', 'bloomLevel', 'coCode', 'eitherOrPairCode',
-              'modelAnswer', 'markSplit', 'alternativeAnswers', 'reference', 'equationLatex',
+              'modelAnswer', 'markSplit', 'alternativeAnswers', 'reference', 'equationLatex', 'diagramNote',
               'status', 'updatedAt'
             ])) ||
           (isFaculty()
@@ -442,11 +456,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isStaffReviewer() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'programme', 'subjectId', 'examType', 'maxMarks', 'duration',
+            'name', 'deptCode', 'programme', 'subjectId', 'subjectCode', 'subjectType', 'examType', 'maxMarks', 'duration',
             'sections', 'difficultyMix', 'unitDistribution', 'updatedAt'
           ])) ||
           (isFaculty() && existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'programme', 'subjectId', 'examType', 'maxMarks', 'duration',
+            'name', 'deptCode', 'programme', 'subjectId', 'subjectCode', 'subjectType', 'examType', 'maxMarks', 'duration',
             'sections', 'difficultyMix', 'unitDistribution', 'updatedAt'
           ]))
         );
