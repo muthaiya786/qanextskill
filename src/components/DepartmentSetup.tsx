@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Lock, Search, Unlock } from 'lucide-react';
+import { getSemestersForProgramme } from '../lib/rbac';
 import type {
   CoCode,
   CourseOutcome,
@@ -36,6 +37,7 @@ export function DepartmentSetup({
   const canLock = effectiveRole === 'admin' || effectiveRole === 'hod';
   const [search, setSearch] = useState('');
   const [programmeFilter, setProgrammeFilter] = useState<'ALL' | ProgrammeType>('ALL');
+  const [semesterFilter, setSemesterFilter] = useState<number | 'ALL'>('ALL');
   const [selectedId, setSelectedId] = useState<string>(subjects[0]?.id || '');
 
   const [editingSyllabus, setEditingSyllabus] = useState(false);
@@ -49,7 +51,8 @@ export function DepartmentSetup({
       s.name.toLowerCase().includes(search.toLowerCase()) ||
       s.syllabusCode.toLowerCase().includes(search.toLowerCase());
     const matchesProg = programmeFilter === 'ALL' || s.programme === programmeFilter;
-    return matchesSearch && matchesProg;
+    const matchesSem = semesterFilter === 'ALL' || s.semester === semesterFilter;
+    return matchesSearch && matchesProg && matchesSem;
   });
 
   const selectedSubject =
@@ -134,14 +137,47 @@ export function DepartmentSetup({
               <button
                 key={tab}
                 type="button"
-                onClick={() => setProgrammeFilter(tab)}
+                onClick={() => {
+                  setProgrammeFilter(tab);
+                  if (tab === 'PG' && typeof semesterFilter === 'number' && semesterFilter > 4) {
+                    setSemesterFilter('ALL');
+                  }
+                }}
                 className={`flex-1 px-3 py-1.5 text-xs font-bold rounded-md transition-colors whitespace-nowrap ${
                   programmeFilter === tab
                     ? 'bg-white text-blue-950 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab === 'ALL' ? 'All programmes' : tab}
+                {tab === 'ALL' ? 'All' : tab === 'UG' ? 'UG (6 Sem)' : 'PG (4 Sem)'}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSemesterFilter('ALL')}
+              className={`px-2 py-1 text-xs font-bold rounded-md border ${
+                semesterFilter === 'ALL'
+                  ? 'bg-blue-900 text-white border-blue-900'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              All Sem
+            </button>
+            {getSemestersForProgramme(programmeFilter === 'PG' ? 'PG' : 'UG').map((sem) => (
+              <button
+                key={sem}
+                type="button"
+                onClick={() => setSemesterFilter(sem)}
+                className={`px-2 py-1 text-xs font-mono font-bold rounded-md border tabular-nums ${
+                  semesterFilter === sem
+                    ? 'bg-blue-900 text-white border-blue-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                S{sem}
               </button>
             ))}
           </div>

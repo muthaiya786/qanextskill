@@ -11,7 +11,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  RotateCcw,
   Settings,
   Sliders,
   X,
@@ -81,10 +80,12 @@ import type {
   Blueprint,
   CourseOutcome,
   Department,
+  ExamType,
   ModuleKey,
   NotificationItem,
   Paper,
   PermissionMatrix,
+  ProgrammeType,
   Question,
   Subject,
   SyllabusUnit,
@@ -126,6 +127,11 @@ export default function App() {
   const [activeDeptCode, setActiveDeptCode] = useState<string>('IT');
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('dashboard');
+  const [generatorPreset, setGeneratorPreset] = useState<{
+    programme?: ProgrammeType | 'ALL';
+    semester?: number | 'ALL';
+    examType?: ExamType;
+  } | null>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     'general' | 'permissions' | 'staff' | 'logs'
   >('general');
@@ -1899,13 +1905,35 @@ export default function App() {
     subjectIds: string[];
     fromUserUid?: string;
     toUserUid?: string;
+    perSubjectTargets?: Record<string, string>;
     deactivateFromUser?: boolean;
   }) {
     if (!profile) return;
-    const { subjectIds, fromUserUid, toUserUid, deactivateFromUser } = params;
+    const {
+      subjectIds,
+      fromUserUid,
+      toUserUid,
+      perSubjectTargets,
+      deactivateFromUser,
+    } = params;
     const subjectIdSet = new Set(subjectIds);
-    const targetStaff = staffList.find((u) => u.uid === toUserUid);
+    const getTargetUidForSubject = (subId: string) =>
+      perSubjectTargets ? perSubjectTargets[subId] || '' : toUserUid || '';
+
     const sourceStaff = staffList.find((u) => u.uid === fromUserUid);
+    const assignedToMap = new Map<string, string[]>();
+    for (const subId of subjectIds) {
+      const targetUid = getTargetUidForSubject(subId);
+      if (targetUid) {
+        assignedToMap.set(targetUid, [
+          ...(assignedToMap.get(targetUid) || []),
+          subId,
+        ]);
+      }
+    }
+    const primaryTargetUid =
+      toUserUid || Array.from(assignedToMap.keys())[0] || '';
+    const targetStaff = staffList.find((u) => u.uid === primaryTargetUid);
 
     if (isDemoMode && demoStore) {
       const nextSubjects = demoStore.subjects.map((sub) => {
@@ -1913,8 +1941,9 @@ export default function App() {
         let nextIds = fromUserUid
           ? sub.assignedFacultyIds.filter((id) => id !== fromUserUid)
           : [...sub.assignedFacultyIds];
-        if (toUserUid && !nextIds.includes(toUserUid)) {
-          nextIds = [...nextIds, toUserUid];
+        const targetUid = getTargetUidForSubject(sub.id);
+        if (targetUid && !nextIds.includes(targetUid)) {
+          nextIds = [...nextIds, targetUid];
         }
         return { ...sub, assignedFacultyIds: nextIds };
       });
@@ -1929,11 +1958,12 @@ export default function App() {
             ...(deactivateFromUser ? { status: 'inactive' as const } : {}),
           };
         }
-        if (toUserUid && u.uid === toUserUid) {
+        const addedForUser = assignedToMap.get(u.uid);
+        if (addedForUser && addedForUser.length > 0) {
           return {
             ...u,
             assignedSubjectIds: Array.from(
-              new Set([...u.assignedSubjectIds, ...subjectIds])
+              new Set([...u.assignedSubjectIds, ...addedForUser])
             ),
           };
         }
@@ -1941,12 +1971,13 @@ export default function App() {
       });
 
       const actionLabel = deactivateFromUser
-        ? 'Staff Deactivated & Subjects Reassigned'
+        ? 'Staff Deactivated'
         : 'Subjects Reassigned';
       const remarksText = [
-        sourceStaff ? `From: ${sourceStaff.displayName}` : '',
-        targetStaff ? `To: ${targetStaff.displayName}` : 'Left unassigned',
-        `Subjects: ${subjectIds.length}`,
+        sourceStaff ? `Staff: ${sourceStaff.displayName}` : '',
+        assignedToMap.size > 0
+          ? `Reassigned ${Array.from(assignedToMap.values()).flat().length} subject(s)`
+          : 'No subjects reassigned',
       ]
         .filter(Boolean)
         .join(' · ');
@@ -1963,7 +1994,7 @@ export default function App() {
               sourceStaff?.departmentCode ||
               activeDeptCode,
             entityType: 'user',
-            entityId: fromUserUid || toUserUid || 'reassignment',
+            entityId: fromUserUid || primaryTargetUid || 'reassignment',
             entityTitle:
               sourceStaff?.displayName ||
               targetStaff?.displayName ||
@@ -1986,8 +2017,9 @@ export default function App() {
         let nextIds = fromUserUid
           ? sub.assignedFacultyIds.filter((id) => id !== fromUserUid)
           : [...sub.assignedFacultyIds];
-        if (toUserUid && !nextIds.includes(toUserUid)) {
-          nextIds = [...nextIds, toUserUid];
+        const targetUid = getTargetUidForSubject(sub.id);
+        if (targetUid && !nextIds.includes(targetUid)) {
+          nextIds = [...nextIds, targetUid];
         }
         await updateDoc(doc(db, 'subjects', sub.id), {
           assignedFacultyIds: nextIds,
@@ -2005,10 +2037,12 @@ export default function App() {
         });
       }
 
-      if (targetStaff) {
-        await updateDoc(doc(db, 'users', targetStaff.uid), {
+      for (const [targetUid, addedSubIds] of assignedToMap.entries()) {
+        const tUser = staffList.find((u) => u.uid === targetUid);
+        if (!tUser) continue;
+        await updateDoc(doc(db, 'users', tUser.uid), {
           assignedSubjectIds: Array.from(
-            new Set([...targetStaff.assignedSubjectIds, ...subjectIds])
+            new Set([...tUser.assignedSubjectIds, ...addedSubIds])
           ),
           updatedAt: serverTimestamp(),
         });
@@ -2016,11 +2050,9 @@ export default function App() {
 
       await appendAuditLog(
         'user',
-        fromUserUid || toUserUid || 'reassignment',
+        fromUserUid || primaryTargetUid || 'reassignment',
         sourceStaff?.displayName || targetStaff?.displayName || 'Subject Reassignment',
-        deactivateFromUser
-          ? 'Staff Deactivated & Subjects Reassigned'
-          : 'Subjects Reassigned',
+        deactivateFromUser ? 'Staff Deactivated' : 'Subjects Reassigned',
         `${subjectIds.length} subject(s) updated`,
         targetStaff?.departmentCode || sourceStaff?.departmentCode || activeDeptCode
       );
@@ -2284,7 +2316,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-3 shrink-0">
               {loadingData && (
                 <span className="text-xs font-semibold text-blue-900">Syncing...</span>
               )}
@@ -2293,17 +2325,6 @@ export default function App() {
                   ? 'Exam Cell Print Desk'
                   : `${activeDept.name} (${activeDept.code}) + Common Languages (LN)`}
               </span>
-              {(isDemoMode || effectiveRole === 'admin') && (
-                <button
-                  type="button"
-                  onClick={() => setShowResetModal(true)}
-                  title="Reset workspace or start from scratch"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -2349,19 +2370,13 @@ export default function App() {
               seeding={seeding}
               onSeedStarterData={handleSeedStarterData}
               onMarkNotificationRead={handleMarkNotificationRead}
-              onNavigate={(tab) => {
+              onNavigate={(tab, preset) => {
                 if (tab === 'roles_permissions') setSettingsInitialTab('general');
+                if (tab === 'generate_paper' && preset) {
+                  setGeneratorPreset(preset);
+                }
                 setActiveTab(tab);
               }}
-              onOpenStaffSettings={() => {
-                setSettingsInitialTab('staff');
-                setActiveTab('roles_permissions');
-              }}
-              onOpenResetModal={
-                isDemoMode || effectiveRole === 'admin'
-                  ? () => setShowResetModal(true)
-                  : undefined
-              }
             />
           )}
 
@@ -2418,6 +2433,7 @@ export default function App() {
               blueprints={scopedBlueprints}
               questions={scopedQuestions}
               existingPapers={scopedPapers}
+              initialPreset={generatorPreset}
               onSavePaper={handleSavePaper}
             />
           )}
@@ -2484,7 +2500,7 @@ export default function App() {
               isDemoMode={isDemoMode}
               onResetDemo={handleResetDemo}
               onOpenResetModal={
-                isDemoMode || effectiveRole === 'admin'
+                effectiveRole === 'admin'
                   ? () => setShowResetModal(true)
                   : undefined
               }

@@ -11,6 +11,7 @@ import type {
   CoCode,
   Department,
   DifficultyLevel,
+  ExamType,
   NotificationItem,
   Paper,
   PermissionMatrix,
@@ -55,7 +56,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     departmentCode: 'IT',
     department: 'Information Technology',
     designation: 'Chief QAPGS Administrator',
-    assignedSubjectIds: ['sub_24itc301', 'sub_24itc302', 'sub_24itc601', 'sub_24ite501', 'sub_24itp501'],
+    assignedSubjectIds: ['sub_24itc301', 'sub_24itc302', 'sub_24itc601', 'sub_24ite501', 'sub_24itp501', 'sub_24itc151', 'sub_24itc251'],
   },
   {
     uid: 'demo_hod_1',
@@ -67,7 +68,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     departmentCode: 'IT',
     department: 'Information Technology',
     designation: 'Head of Department (IT)',
-    assignedSubjectIds: ['sub_24itc301', 'sub_24itc302', 'sub_24itc601', 'sub_24ite501', 'sub_24itp501'],
+    assignedSubjectIds: ['sub_24itc301', 'sub_24itc302', 'sub_24itc601', 'sub_24ite501', 'sub_24itp501', 'sub_24itc151', 'sub_24itc251'],
   },
   {
     uid: 'demo_faculty_1',
@@ -79,7 +80,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     departmentCode: 'IT',
     department: 'Information Technology',
     designation: 'Assistant Professor (IT)',
-    assignedSubjectIds: ['sub_24itc301', 'sub_24itc302', 'sub_24ite501', 'sub_24lna102'],
+    assignedSubjectIds: ['sub_24itc301', 'sub_24itc302', 'sub_24ite501', 'sub_24itc151', 'sub_24lna102'],
   },
   {
     uid: 'demo_examcell_1',
@@ -177,7 +178,9 @@ export type PatternPresetKey =
   | 'commerce_75'
   | 'elective_60'
   | 'practical_50'
-  | 'internal_50';
+  | 'internal_50'
+  | 'internal_2_50'
+  | 'model_75';
 
 export const PATTERN_PRESETS: Array<{
   key: PatternPresetKey;
@@ -440,7 +443,7 @@ export const PATTERN_PRESETS: Array<{
   },
   {
     key: 'internal_50',
-    label: 'Internal Assessment / CIA (50M)',
+    label: 'Internal I / CIA-I (50M · 2 Hrs)',
     description: '5×2M Short + 4 Either/Or×5M Paragraph + Any 2 of 3×10M Essay',
     examType: 'Internal I',
     maxMarks: 50,
@@ -470,6 +473,80 @@ export const PATTERN_PRESETS: Array<{
         questionType: 'Essay',
         questionsToSet: 3,
         questionsToAnswer: 2,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'internal_2_50',
+    label: 'Internal II / CIA-II (50M · 2 Hrs)',
+    description: '5×2M Short + 4 Either/Or×5M Paragraph + Any 2 of 3×10M Essay (Units 3–5)',
+    examType: 'Internal II',
+    maxMarks: 50,
+    duration: '2 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Short Answer Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Analytical Questions (4 Either / Or Pairs)',
+        questionType: 'Paragraph',
+        questionsToSet: 4,
+        questionsToAnswer: 4,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Long Answer Questions (Any 2 of 3)',
+        questionType: 'Essay',
+        questionsToSet: 3,
+        questionsToAnswer: 2,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'model_75',
+    label: 'Model Exam — Pre-Semester (75M · 3 Hrs)',
+    description: 'Full-syllabus rehearsal matching End-Semester 75M structure',
+    examType: 'Model Exam',
+    maxMarks: 75,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Short Answer Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Paragraph Questions (5 Either / Or Pairs)',
+        questionType: 'Paragraph',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Essay Questions (Any 3 of 5)',
+        questionType: 'Essay',
+        questionsToSet: 5,
+        questionsToAnswer: 3,
         marksEach: 10,
         choiceMode: 'Any N of M',
       },
@@ -522,6 +599,71 @@ export function buildDefaultPatternForSubject(
     presetKey = 'commerce_75';
   }
   return buildPresetPatternForSubject(presetKey, subject, creatorUid, creatorName);
+}
+
+export function buildExamBlueprintForSubject(
+  subject: Pick<Subject, 'id' | 'code' | 'name' | 'deptCode' | 'programme' | 'subjectType'>,
+  examType: ExamType,
+  creatorUid: string,
+  creatorName: string,
+  baseSemesterBlueprint?: Blueprint | null
+): Blueprint {
+  if (examType === 'Internal I' || examType === 'Internal II') {
+    if (subject.subjectType === 'Practical') {
+      return {
+        id: `bp_${subject.code.toLowerCase()}_${examType.toLowerCase().replace(/\s+/g, '')}`,
+        name: `${subject.code} — ${examType} Lab Test (25M)`,
+        deptCode: subject.deptCode,
+        programme: subject.programme,
+        subjectId: subject.id,
+        subjectCode: subject.code,
+        subjectType: subject.subjectType,
+        examType,
+        maxMarks: 25,
+        duration: '1.5 Hours',
+        sections: [
+          {
+            part: 'A',
+            label: 'Internal Lab Exercise (Any 1 of 2)',
+            questionType: 'Problem',
+            questionsToSet: 2,
+            questionsToAnswer: 1,
+            marksEach: 25,
+            choiceMode: 'Any N of M',
+          },
+        ],
+        difficultyMix: { easy: 30, medium: 50, hard: 20 },
+        createdBy: creatorUid,
+        createdByName: creatorName,
+      };
+    }
+    const presetKey: PatternPresetKey =
+      examType === 'Internal I' ? 'internal_50' : 'internal_2_50';
+    return buildPresetPatternForSubject(
+      presetKey,
+      subject,
+      creatorUid,
+      creatorName,
+      `bp_${subject.code.toLowerCase()}_${examType.toLowerCase().replace(/\s+/g, '')}`
+    );
+  }
+
+  if (examType === 'Model Exam') {
+    const semBp =
+      baseSemesterBlueprint ||
+      buildDefaultPatternForSubject(subject, creatorUid, creatorName);
+    return {
+      ...structuredClone(semBp),
+      id: `bp_${subject.code.toLowerCase()}_model`,
+      name: `${subject.code} — Model Exam (${semBp.maxMarks}M)`,
+      examType: 'Model Exam',
+    };
+  }
+
+  return (
+    baseSemesterBlueprint ||
+    buildDefaultPatternForSubject(subject, creatorUid, creatorName)
+  );
 }
 
 interface RawSubjectSeed {
@@ -922,6 +1064,103 @@ const MASTER_SUBJECT_SEEDS: RawSubjectSeed[] = [
       'औपचारिक पत्र तथा हिंदी-अंग्रेजी अनुवाद',
     ],
   },
+  // PG Subjects (4 Semesters: Sem 1–4)
+  {
+    id: 'sub_24itc151',
+    deptCode: 'IT',
+    code: '24ITC151',
+    name: 'Advanced Algorithms & Complexity',
+    subjectType: 'Core',
+    programme: 'PG',
+    degree: 'M.Sc IT',
+    semester: 1,
+    unitTitles: [
+      'Amortized Analysis & Recurrences',
+      'Network Flow & Linear Programming',
+      'String Matching & Computational Geometry',
+      'NP-Completeness & Reductions',
+      'Approximation & Randomized Algorithms',
+    ],
+    unitTopics: [
+      'Aggregate, accounting, and potential methods, Fibonacci heaps',
+      'Ford-Fulkerson, Edmonds-Karp max-flow, bipartite matching',
+      'KMP, Rabin-Karp, suffix arrays, convex hull Graham scan',
+      'P, NP, NP-Hard, SAT, Vertex Cover polynomial reductions',
+      'Vertex cover 2-approx, Las Vegas vs Monte Carlo randomized sorts',
+    ],
+  },
+  {
+    id: 'sub_24itc251',
+    deptCode: 'IT',
+    code: '24ITC251',
+    name: 'Cloud & Distributed Systems',
+    subjectType: 'Core',
+    programme: 'PG',
+    degree: 'M.Sc IT',
+    semester: 2,
+    unitTitles: [
+      'Distributed Clocks & Logical Time',
+      'Consensus & Replication Protocols',
+      'Virtualization & Container Orchestration',
+      'Distributed Storage & NoSQL Sharding',
+      'Fault Tolerance & Observability',
+    ],
+    unitTopics: [
+      'Lamport timestamps, vector clocks, Chandy-Lamport snapshots',
+      'Paxos, Raft leader election, CAP & PACELC tradeoffs',
+      'Hypervisors, Docker namespaces, Kubernetes scheduling',
+      'Consistent hashing, Dynamo quorum reads/writes, LSM trees',
+      'Circuit breakers, distributed tracing, SLA reliability',
+    ],
+  },
+  {
+    id: 'sub_24csc151',
+    deptCode: 'CS',
+    code: '24CSC151',
+    name: 'Deep Learning & Neural Architectures',
+    subjectType: 'Core',
+    programme: 'PG',
+    degree: 'M.Sc CS',
+    semester: 1,
+    unitTitles: [
+      'Optimization & Backpropagation',
+      'Convolutional Neural Networks',
+      'Sequence Modeling & RNNs',
+      'Transformers & Self-Attention',
+      'Generative Models & Alignment',
+    ],
+    unitTopics: [
+      'AdamW, batch/layer normalization, residual skip connections',
+      'Strided convolutions, ResNet blocks, object detection',
+      'LSTM/GRU gating, vanishing gradients, seq2seq',
+      'Scaled dot-product attention, multi-head attention, positional encoding',
+      'Variational autoencoders, diffusion sampling, fine-tuning',
+    ],
+  },
+  {
+    id: 'sub_24cmc151',
+    deptCode: 'CM',
+    code: '24CMC151',
+    name: 'Corporate Financial Reporting',
+    subjectType: 'Core',
+    programme: 'PG',
+    degree: 'M.Com',
+    semester: 1,
+    unitTitles: [
+      'Ind AS & IFRS Convergence',
+      'Consolidated Financial Statements',
+      'Valuation of Goodwill & Shares',
+      'Lease & Financial Instruments Accounting',
+      'Sustainability & Integrated Reporting',
+    ],
+    unitTopics: [
+      'Conceptual framework, fair value measurement Ind AS 113',
+      'Holding and subsidiary consolidation, minority interest',
+      'Super profit, yield value, net asset valuation',
+      'Ind AS 116 lease liability, hedge accounting',
+      'BRSR compliance, triple bottom line reporting',
+    ],
+  },
 ];
 
 function makeQ(
@@ -1020,6 +1259,20 @@ export function createInitialDemoState(): DemoStoreState {
       'demo_admin_1',
       'Dr. M. Karthikeyan',
       'bp_24itc301_cia1'
+    ),
+    buildPresetPatternForSubject(
+      'internal_2_50',
+      subjects[0],
+      'demo_admin_1',
+      'Dr. M. Karthikeyan',
+      'bp_24itc301_cia2'
+    ),
+    buildPresetPatternForSubject(
+      'model_75',
+      subjects[0],
+      'demo_admin_1',
+      'Dr. M. Karthikeyan',
+      'bp_24itc301_model'
     ),
     buildPresetPatternForSubject(
       'diagram_75',

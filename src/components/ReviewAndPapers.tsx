@@ -12,11 +12,13 @@ import {
 } from 'lucide-react';
 import { exportPaperToDocx } from '../lib/exportDocx';
 import { buildPaperQrPayload, getDisplayPaperCode } from '../lib/qr';
+import { EXAM_CYCLES, getExamCycleMeta } from '../lib/rbac';
 import { QrCodeBadge } from './QrCodeBadge';
 import type {
   AuditLog,
   Paper,
   PaperStatus,
+  ProgrammeType,
   UserProfile,
   UserRole,
 } from '../types/qapgs';
@@ -50,6 +52,8 @@ export function ReviewAndPapers({
   const isExamCell = effectiveRole === 'exam_cell';
 
   const [search, setSearch] = useState('');
+  const [programmeFilter, setProgrammeFilter] = useState<'ALL' | ProgrammeType>('ALL');
+  const [examFilter, setExamFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>(
     mode === 'review_approval' ? 'Submitted' : 'ALL'
   );
@@ -72,6 +76,8 @@ export function ReviewAndPapers({
     ) {
       return false;
     }
+    if (programmeFilter !== 'ALL' && p.programme !== programmeFilter) return false;
+    if (examFilter !== 'ALL' && p.examType !== examFilter) return false;
     if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
     if (
       search.trim() &&
@@ -153,17 +159,38 @@ export function ReviewAndPapers({
       </div>
 
       {/* Filters */}
-      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row gap-3 shadow-xs">
-        <div className="flex-1 relative">
+      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shadow-xs">
+        <div className="relative">
           <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by subject code, syllabus code, QR paper code, or title..."
+            placeholder="Search subject, QR code, or title..."
             className="w-full pl-9 pr-3 py-2 text-sm font-medium border border-slate-300 rounded-lg"
           />
         </div>
+        <select
+          value={programmeFilter}
+          onChange={(e) => setProgrammeFilter(e.target.value as 'ALL' | ProgrammeType)}
+          className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
+        >
+          <option value="ALL">All programmes (UG &amp; PG)</option>
+          <option value="UG">UG (Sem 1–6)</option>
+          <option value="PG">PG (Sem 1–4)</option>
+        </select>
+        <select
+          value={examFilter}
+          onChange={(e) => setExamFilter(e.target.value)}
+          className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
+        >
+          <option value="ALL">All exam types</option>
+          {EXAM_CYCLES.map((c) => (
+            <option key={c.type} value={c.type}>
+              {c.label}
+            </option>
+          ))}
+        </select>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
@@ -208,7 +235,7 @@ export function ReviewAndPapers({
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-mono font-bold text-blue-900">
-                        {p.subjectCode} ({p.deptCode}) · {getDisplayPaperCode(p)} · v{p.version}
+                        {p.subjectCode} · {p.programme} S{p.semester} · {getDisplayPaperCode(p)}
                       </span>
                       <PaperStatusText status={p.status} />
                     </div>
@@ -216,7 +243,7 @@ export function ReviewAndPapers({
                       {p.subjectName}
                     </p>
                     <p className="text-xs font-semibold text-slate-600 mt-1 tabular-nums">
-                      {p.examType} · {p.maxMarks}M · {p.downloadCount} exports
+                      {getExamCycleMeta(p.examType).label} · {p.maxMarks}M · v{p.version} · {p.downloadCount} exports
                     </p>
                   </button>
                 );
@@ -423,15 +450,15 @@ export function ReviewAndPapers({
                   <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">
                     Hindustan College · Department {selectedPaper.deptCode}
                   </h2>
-                  <p className="text-xs font-semibold text-slate-700">
-                    {selectedPaper.examType} Examination — {selectedPaper.examMonthYear}
+                  <p className="text-xs font-bold text-slate-800">
+                    {getExamCycleMeta(selectedPaper.examType).label} — {selectedPaper.examMonthYear}
                   </p>
                   <div className="grid grid-cols-2 gap-2 text-left text-xs pt-2 border-t border-slate-200">
                     <p>
                       <span className="font-semibold">Course:</span> {selectedPaper.subjectCode} — {selectedPaper.subjectName}
                     </p>
                     <p>
-                      <span className="font-semibold">Syllabus:</span> {selectedPaper.syllabusCode} · Sem {selectedPaper.semester}
+                      <span className="font-semibold">Programme:</span> {selectedPaper.degree} ({selectedPaper.programme}) · Sem {selectedPaper.semester}
                     </p>
                     <p>
                       <span className="font-semibold">Duration:</span> {selectedPaper.duration}

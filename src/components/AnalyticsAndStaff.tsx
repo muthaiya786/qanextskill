@@ -71,6 +71,7 @@ interface AnalyticsAndStaffProps {
     subjectIds: string[];
     fromUserUid?: string;
     toUserUid?: string;
+    perSubjectTargets?: Record<string, string>;
     deactivateFromUser?: boolean;
   }) => Promise<void>;
   initialSettingsTab?: 'general' | 'permissions' | 'staff' | 'logs';
@@ -152,9 +153,9 @@ export function AnalyticsAndStaff({
   const [editingSubjectsFor, setEditingSubjectsFor] = useState<UserProfile | null>(null);
   const [editingSubjectSet, setEditingSubjectSet] = useState<string[]>([]);
 
-  // Deactivate + Reassign Modal State
+  // Deactivate + Individual Subject Reassign Modal State
   const [deactivateTarget, setDeactivateTarget] = useState<UserProfile | null>(null);
-  const [reassignToUid, setReassignToUid] = useState<string>('');
+  const [perSubjectReassign, setPerSubjectReassign] = useState<Record<string, string>>({});
   const [strandedSelection, setStrandedSelection] = useState<Record<string, string>>({});
 
   const activeEligibleStaff = useMemo(
@@ -245,10 +246,22 @@ export function AnalyticsAndStaff({
       onUpdateStaffMember(member, { status: 'inactive' });
       return;
     }
-    const fallback = activeEligibleStaff.find(
-      (u) => u.uid !== member.uid && u.departmentCode === member.departmentCode
-    ) || activeEligibleStaff.find((u) => u.uid !== member.uid);
-    setReassignToUid(fallback?.uid || '');
+    const initialMap: Record<string, string> = {};
+    for (const sub of memberSubs) {
+      const otherActive = sub.assignedFacultyIds.some(
+        (uid) => uid !== member.uid && activeStaffUidSet.has(uid)
+      );
+      if (otherActive) {
+        initialMap[sub.id] = '';
+      } else {
+        const deptColleague =
+          activeEligibleStaff.find(
+            (u) => u.uid !== member.uid && u.departmentCode === sub.deptCode
+          ) || activeEligibleStaff.find((u) => u.uid !== member.uid);
+        initialMap[sub.id] = deptColleague?.uid || '';
+      }
+    }
+    setPerSubjectReassign(initialMap);
     setDeactivateTarget(member);
   }
 
@@ -297,27 +310,37 @@ export function AnalyticsAndStaff({
   function exportSummaryCsv() {
     const header = [
       'Dept',
+      'Programme',
+      'Semester',
       'SubjectCode',
       'SyllabusCode',
       'SubjectName',
       'ApprovedQuestions',
       'TotalQuestions',
       'Target',
-      'PapersGenerated',
+      'Internal_I_Papers',
+      'Internal_II_Papers',
+      'Model_Exam_Papers',
+      'Semester_Exam_Papers',
     ];
     const rows = subjects.map((s) => {
       const subQs = questions.filter((q) => q.subjectId === s.id);
       const approved = subQs.filter((q) => q.status === 'Approved').length;
-      const subPapers = papers.filter((p) => p.subjectId === s.id).length;
+      const subPapers = papers.filter((p) => p.subjectId === s.id);
       return [
         s.deptCode,
+        s.programme,
+        String(s.semester),
         s.code,
         s.syllabusCode,
         `"${s.name}"`,
         String(approved),
         String(subQs.length),
         String(s.minQuestionThreshold),
-        String(subPapers),
+        String(subPapers.filter((p) => p.examType === 'Internal I').length),
+        String(subPapers.filter((p) => p.examType === 'Internal II').length),
+        String(subPapers.filter((p) => p.examType === 'Model Exam').length),
+        String(subPapers.filter((p) => p.examType === 'Semester Exam').length),
       ];
     });
     const csv = '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -508,39 +531,6 @@ export function AnalyticsAndStaff({
                     ))}
                 </select>
               </div>
-
-              {(isDemoMode || isAdmin) && (
-                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3 shadow-xs">
-                  <h2 className="text-base font-extrabold text-slate-900">
-                    Workspace &amp; catalog reset
-                  </h2>
-                  <p className="text-xs font-medium text-slate-600 leading-relaxed">
-                    Start fresh from a clean blank workspace, clear generated papers only, or restore the seeded multi-department starter catalog.
-                  </p>
-                  <div className="flex flex-wrap gap-2.5 pt-1">
-                    {onOpenResetModal && (
-                      <button
-                        type="button"
-                        onClick={onOpenResetModal}
-                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 shadow-xs"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reset / Start from scratch</span>
-                      </button>
-                    )}
-                    {isDemoMode && (
-                      <button
-                        type="button"
-                        onClick={onResetDemo}
-                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-xs"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Restore default catalog</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -825,6 +815,30 @@ export function AnalyticsAndStaff({
           </section>
         )}
 
+        {/* Settings Footer: Admin-only Workspace Reset */}
+        {isAdmin && (onOpenResetModal || isDemoMode) && (
+          <footer className="pt-4 border-t border-slate-200">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Workspace reset
+                </h2>
+                <p className="text-xs font-medium text-slate-600 mt-0.5">
+                  Start fresh from scratch with a blank workspace, clear generated papers, or restore the sample catalog.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenResetModal || onResetDemo}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset workspace</span>
+              </button>
+            </div>
+          </footer>
+        )}
+
         {/* Create Staff / Faculty Modal */}
         {showCreateStaffModal && (
           <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
@@ -1061,55 +1075,84 @@ export function AnalyticsAndStaff({
           </div>
         )}
 
-        {/* Deactivate Staff & Reassign Subjects Modal */}
+        {/* Deactivate Individual Staff & Per-Subject Reassignment Modal */}
         {deactivateTarget && (
-          <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-            <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4">
+          <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-xl">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  Deactivate {deactivateTarget.displayName} &amp; reassign subjects
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Deactivate {deactivateTarget.displayName}
                 </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  This staff member is assigned to {getMemberSubjects(deactivateTarget).length} active subject(s). Transfer those subjects to an active colleague before deactivating.
+                <p className="text-xs font-medium text-slate-600 mt-1">
+                  Only this staff member will become inactive. Choose a replacement per individual subject below, or leave any subject as is.
                 </p>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 max-h-36 overflow-y-auto text-xs">
-                {getMemberSubjects(deactivateTarget).map((sub) => (
-                  <p key={sub.id} className="text-slate-700">
-                    <span className="font-mono font-semibold text-blue-900">
-                      {sub.code}
-                    </span>{' '}
-                    — {sub.name}
-                  </p>
-                ))}
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {getMemberSubjects(deactivateTarget).map((sub) => {
+                  const otherCoFaculty = staffList.filter(
+                    (u) =>
+                      u.uid !== deactivateTarget.uid &&
+                      u.status === 'active' &&
+                      sub.assignedFacultyIds.includes(u.uid)
+                  );
+                  const chosenUid = perSubjectReassign[sub.id] || '';
+                  return (
+                    <div
+                      key={sub.id}
+                      className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-mono font-bold text-blue-900">
+                            {sub.code}
+                          </span>{' '}
+                          <span className="font-bold text-slate-900">— {sub.name}</span>
+                        </div>
+                        {otherCoFaculty.length > 0 ? (
+                          <span className="font-bold text-emerald-700">
+                            Covered by {otherCoFaculty.map((c) => c.displayName).join(', ')}
+                          </span>
+                        ) : (
+                          <span className="font-bold text-amber-800">
+                            Needs individual replacement
+                          </span>
+                        )}
+                      </div>
+
+                      <select
+                        value={chosenUid}
+                        onChange={(e) =>
+                          setPerSubjectReassign((prev) => ({
+                            ...prev,
+                            [sub.id]: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="">
+                          {otherCoFaculty.length > 0
+                            ? 'Keep existing active co-faculty'
+                            : 'Leave unassigned for now'}
+                        </option>
+                        {activeEligibleStaff
+                          .filter((u) => u.uid !== deactivateTarget.uid)
+                          .map((u) => (
+                            <option key={u.uid} value={u.uid}>
+                              {u.displayName} ({u.departmentCode} · {u.role.toUpperCase()})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Reassign subjects to active staff member
-                </label>
-                <select
-                  value={reassignToUid}
-                  onChange={(e) => setReassignToUid(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                >
-                  <option value="">Leave subjects unassigned for now</option>
-                  {activeEligibleStaff
-                    .filter((u) => u.uid !== deactivateTarget.uid)
-                    .map((u) => (
-                      <option key={u.uid} value={u.uid}>
-                        {u.displayName} ({u.departmentCode} · {u.role.toUpperCase()})
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setDeactivateTarget(null)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg"
+                  className="px-4 py-2 text-sm font-bold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Cancel
                 </button>
@@ -1122,14 +1165,14 @@ export function AnalyticsAndStaff({
                     await onReassignStaffSubjects({
                       subjectIds: subsToTransfer,
                       fromUserUid: deactivateTarget.uid,
-                      toUserUid: reassignToUid || undefined,
+                      perSubjectTargets: perSubjectReassign,
                       deactivateFromUser: true,
                     });
                     setDeactivateTarget(null);
                   }}
-                  className="px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                  className="px-4 py-2 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm"
                 >
-                  {reassignToUid ? 'Transfer & deactivate' : 'Deactivate staff'}
+                  Deactivate {deactivateTarget.displayName.split(' ')[0]}
                 </button>
               </div>
             </div>
@@ -1269,54 +1312,68 @@ export function AnalyticsAndStaff({
         </section>
       </div>
 
-      {/* Subject Bank Readiness */}
+      {/* Subject Bank & Exam Cycle Readiness */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/60">
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-extrabold text-slate-900">
-            Subject question bank readiness
+            Subject bank &amp; exam cycle readiness
           </h2>
+          <span className="text-xs font-semibold text-slate-600">
+            Tracks 2 Internals, Model &amp; End-Semester papers per semester
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-700">
-                <th className="py-3 px-4">Dept</th>
-                <th className="py-3 px-4">Code</th>
+                <th className="py-3 px-4">Code · Sem</th>
                 <th className="py-3 px-4">Subject name</th>
-                <th className="py-3 px-4 text-right">Approved</th>
-                <th className="py-3 px-4 text-right">Total Qs</th>
-                <th className="py-3 px-4 text-right">Target</th>
-                <th className="py-3 px-4 text-right">Papers</th>
+                <th className="py-3 px-4 text-right">Bank (Appr/Tgt)</th>
+                <th className="py-3 px-3 text-center">CIA-I</th>
+                <th className="py-3 px-3 text-center">CIA-II</th>
+                <th className="py-3 px-3 text-center">Model</th>
+                <th className="py-3 px-3 text-center">End Sem</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {subjects.map((sub) => {
                 const subQs = questions.filter((q) => q.subjectId === sub.id);
                 const approved = subQs.filter((q) => q.status === 'Approved').length;
-                const subPapers = papers.filter((p) => p.subjectId === sub.id).length;
+                const subPapers = papers.filter((p) => p.subjectId === sub.id);
+                const cia1 = subPapers.filter((p) => p.examType === 'Internal I').length;
+                const cia2 = subPapers.filter((p) => p.examType === 'Internal II').length;
+                const modelCount = subPapers.filter((p) => p.examType === 'Model Exam').length;
+                const semCount = subPapers.filter((p) => p.examType === 'Semester Exam').length;
                 const meetsTarget = approved >= sub.minQuestionThreshold;
                 return (
                   <tr key={sub.id} className="interactive-row">
-                    <td className="py-3 px-4 font-mono text-xs font-bold text-slate-700">
-                      {sub.deptCode}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-xs font-bold text-blue-900">
-                      {sub.code}
+                    <td className="py-3 px-4 font-mono text-xs font-bold text-blue-900 whitespace-nowrap">
+                      {sub.code} · {sub.programme} S{sub.semester}
                     </td>
                     <td className="py-3 px-4 font-bold text-slate-900">{sub.name}</td>
-                    <td className={`py-3 px-4 text-right font-mono font-extrabold tabular-nums ${
-                      meetsTarget ? 'text-emerald-700' : 'text-amber-800'
-                    }`}>
-                      {approved}
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                      <span
+                        className={`font-extrabold ${
+                          meetsTarget ? 'text-emerald-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {approved}
+                      </span>
+                      <span className="text-slate-500 font-semibold">
+                        /{sub.minQuestionThreshold}
+                      </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {subQs.length}
+                    <td className={`py-3 px-3 text-center font-mono text-xs font-bold tabular-nums ${cia1 > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {cia1 > 0 ? cia1 : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-slate-600">
-                      {sub.minQuestionThreshold}
+                    <td className={`py-3 px-3 text-center font-mono text-xs font-bold tabular-nums ${cia2 > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {cia2 > 0 ? cia2 : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {subPapers}
+                    <td className={`py-3 px-3 text-center font-mono text-xs font-bold tabular-nums ${modelCount > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {modelCount > 0 ? modelCount : '—'}
+                    </td>
+                    <td className={`py-3 px-3 text-center font-mono text-xs font-bold tabular-nums ${semCount > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {semCount > 0 ? semCount : '—'}
                     </td>
                   </tr>
                 );

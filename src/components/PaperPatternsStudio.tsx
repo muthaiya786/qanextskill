@@ -17,11 +17,13 @@ import {
   type PatternPresetKey,
 } from '../lib/demoData';
 import { generateDocId } from '../lib/firebase';
+import { EXAM_CYCLES, getSemestersForProgramme } from '../lib/rbac';
 import type {
   Blueprint,
   BlueprintSectionRule,
   ChoiceMode,
   ExamType,
+  ProgrammeType,
   QuestionType,
   Subject,
   UserProfile,
@@ -61,6 +63,8 @@ export function PaperPatternsStudio({
   const [viewMode, setViewMode] = useState<'list' | 'edit'>('list');
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
+  const [programmeFilter, setProgrammeFilter] = useState<'ALL' | ProgrammeType>('ALL');
+  const [semesterFilter, setSemesterFilter] = useState<number | 'ALL'>('ALL');
   const [examFilter, setExamFilter] = useState<string>('ALL');
 
   const [editingBp, setEditingBp] = useState<Blueprint | null>(null);
@@ -92,10 +96,12 @@ export function PaperPatternsStudio({
 
   const filteredPatterns = useMemo(() => {
     return allDisplayPatterns.filter((bp) => {
+      const sub = subjectById[bp.subjectId];
       if (deptFilter !== 'ALL' && bp.deptCode !== deptFilter) return false;
+      if (programmeFilter !== 'ALL' && bp.programme !== programmeFilter) return false;
+      if (semesterFilter !== 'ALL' && sub && sub.semester !== semesterFilter) return false;
       if (examFilter !== 'ALL' && bp.examType !== examFilter) return false;
       if (search.trim()) {
-        const sub = subjectById[bp.subjectId];
         const q = search.toLowerCase();
         const matches =
           bp.name.toLowerCase().includes(q) ||
@@ -106,7 +112,7 @@ export function PaperPatternsStudio({
       }
       return true;
     });
-  }, [allDisplayPatterns, deptFilter, examFilter, search, subjectById]);
+  }, [allDisplayPatterns, deptFilter, programmeFilter, semesterFilter, examFilter, search, subjectById]);
 
   function openEditPattern(bp: Blueprint) {
     const isSaved = blueprints.some((b) => b.id === bp.id);
@@ -355,10 +361,11 @@ export function PaperPatternsStudio({
                 }
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
               >
-                <option value="Internal I">Internal I</option>
-                <option value="Internal II">Internal II</option>
-                <option value="Model Exam">Model Exam</option>
-                <option value="Semester Exam">Semester Exam</option>
+                {EXAM_CYCLES.map((c) => (
+                  <option key={c.type} value={c.type}>
+                    {c.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -620,8 +627,8 @@ export function PaperPatternsStudio({
       )}
 
       {/* Filter Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 shadow-xs">
-        <div className="relative">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 shadow-xs">
+        <div className="relative lg:col-span-2">
           <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -643,16 +650,48 @@ export function PaperPatternsStudio({
             </option>
           ))}
         </select>
+        <div className="grid grid-cols-2 gap-2">
+          <select
+            value={programmeFilter}
+            onChange={(e) => {
+              const p = e.target.value as 'ALL' | ProgrammeType;
+              setProgrammeFilter(p);
+              if (p === 'PG' && typeof semesterFilter === 'number' && semesterFilter > 4) {
+                setSemesterFilter('ALL');
+              }
+            }}
+            className="px-2.5 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
+          >
+            <option value="ALL">UG &amp; PG</option>
+            <option value="UG">UG (6 Sem)</option>
+            <option value="PG">PG (4 Sem)</option>
+          </select>
+          <select
+            value={semesterFilter}
+            onChange={(e) =>
+              setSemesterFilter(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
+            }
+            className="px-2.5 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
+          >
+            <option value="ALL">All Sem</option>
+            {getSemestersForProgramme(programmeFilter === 'PG' ? 'PG' : 'UG').map((sem) => (
+              <option key={sem} value={sem}>
+                Sem {sem}
+              </option>
+            ))}
+          </select>
+        </div>
         <select
           value={examFilter}
           onChange={(e) => setExamFilter(e.target.value)}
           className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
         >
           <option value="ALL">All exam types</option>
-          <option value="Internal I">Internal I</option>
-          <option value="Internal II">Internal II</option>
-          <option value="Model Exam">Model Exam</option>
-          <option value="Semester Exam">Semester Exam</option>
+          {EXAM_CYCLES.map((c) => (
+            <option key={c.type} value={c.type}>
+              {c.label}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -660,7 +699,7 @@ export function PaperPatternsStudio({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
         <div className="px-6 py-3.5 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50/70">
           <span>Showing {filteredPatterns.length} blueprint pattern(s)</span>
-          <span className="font-mono text-blue-900">Multi-department ready</span>
+          <span className="font-mono text-blue-900">UG (6 Sem) · PG (4 Sem)</span>
         </div>
 
         {filteredPatterns.length === 0 ? (
@@ -686,7 +725,7 @@ export function PaperPatternsStudio({
                     <tr key={bp.id} className="interactive-row">
                       <td className="py-3.5 px-5 align-top">
                         <p className="font-mono text-xs font-bold text-blue-900">
-                          {bp.subjectCode} · {bp.deptCode}
+                          {bp.subjectCode} · {bp.deptCode} · {bp.programme} {sub ? `Sem ${sub.semester}` : ''}
                         </p>
                         <p className="text-sm font-bold text-slate-900 mt-0.5">
                           {sub?.name || bp.subjectCode}

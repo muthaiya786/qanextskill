@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -11,19 +11,29 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react';
-import { buildDefaultPatternForSubject } from '../lib/demoData';
+import {
+  buildDefaultPatternForSubject,
+  buildExamBlueprintForSubject,
+} from '../lib/demoData';
 import { generateDocId } from '../lib/firebase';
 import {
   buildPaperQrPayload,
   generateConfidentialPaperCode,
 } from '../lib/qr';
+import {
+  EXAM_CYCLES,
+  getExamCycleMeta,
+  getSemestersForProgramme,
+} from '../lib/rbac';
 import { QrCodeBadge } from './QrCodeBadge';
 import type {
   Blueprint,
+  ExamType,
   GenerationMode,
   Paper,
   PaperQuestionSnapshot,
   PaperSection,
+  ProgrammeType,
   Question,
   QuestionType,
   Subject,
@@ -36,6 +46,11 @@ interface PaperGeneratorStudioProps {
   blueprints: Blueprint[];
   questions: Question[];
   existingPapers: Paper[];
+  initialPreset?: {
+    programme?: ProgrammeType | 'ALL';
+    semester?: number | 'ALL';
+    examType?: ExamType;
+  } | null;
   onSavePaper: (
     paper: Omit<Paper, 'createdAt' | 'updatedAt'>,
     usedQuestionIds: string[]
@@ -57,10 +72,32 @@ export function PaperGeneratorStudio({
   blueprints,
   questions,
   existingPapers,
+  initialPreset,
   onSavePaper,
 }: PaperGeneratorStudioProps) {
+  const [programmeFilter, setProgrammeFilter] = useState<ProgrammeType | 'ALL'>(
+    initialPreset?.programme || 'ALL'
+  );
+  const [semesterFilter, setSemesterFilter] = useState<number | 'ALL'>(
+    initialPreset?.semester || 'ALL'
+  );
+  const [selectedExamType, setSelectedExamType] = useState<ExamType>(
+    initialPreset?.examType || 'Internal I'
+  );
+  const [selectedUnits, setSelectedUnits] = useState<number[]>(() =>
+    getExamCycleMeta(initialPreset?.examType || 'Internal I').defaultUnits
+  );
+
+  const filteredSubjects = useMemo(() => {
+    return subjects.filter((s) => {
+      if (programmeFilter !== 'ALL' && s.programme !== programmeFilter) return false;
+      if (semesterFilter !== 'ALL' && s.semester !== semesterFilter) return false;
+      return true;
+    });
+  }, [subjects, programmeFilter, semesterFilter]);
+
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
-    subjects[0]?.id || ''
+    filteredSubjects[0]?.id || subjects[0]?.id || ''
   );
   const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>('');
   const [generationMode, setGenerationMode] =
@@ -95,8 +132,21 @@ export function PaperGeneratorStudio({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [savingPaper, setSavingPaper] = useState(false);
 
+  useEffect(() => {
+    if (initialPreset?.programme) setProgrammeFilter(initialPreset.programme);
+    if (initialPreset?.semester) setSemesterFilter(initialPreset.semester);
+    if (initialPreset?.examType) {
+      setSelectedExamType(initialPreset.examType);
+      setSelectedUnits(getExamCycleMeta(initialPreset.examType).defaultUnits);
+      setSelectedBlueprintId('');
+      setDraftSections([]);
+    }
+  }, [initialPreset]);
+
   const activeSubject =
-    subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
+    filteredSubjects.find((s) => s.id === selectedSubjectId) ||
+    filteredSubjects[0] ||
+    null;
 
   const subjectBlueprints = useMemo(() => {
     if (!activeSubject) return [];
@@ -105,29 +155,64 @@ export function PaperGeneratorStudio({
 
   const activeBlueprint = useMemo(() => {
     if (!activeSubject) return null;
-    return (
-      subjectBlueprints.find((b) => b.id === selectedBlueprintId) ||
+    if (selectedBlueprintId) {
+      const explicit = subjectBlueprints.find((b) => b.id === selectedBlueprintId);
+      if (explicit) return explicit;
+    }
+    const matchingExamBp = subjectBlueprints.find(
+      (b) => b.examType === selectedExamType
+    );
+    if (matchingExamBp) return matchingExamBp;
+
+    const baseSemBp =
+      subjectBlueprints.find((b) => b.examType === 'Semester Exam') ||
       subjectBlueprints[0] ||
       buildDefaultPatternForSubject(
         activeSubject,
         profile.uid,
         profile.displayName
-      )
+      );
+
+    return buildExamBlueprintForSubject(
+      activeSubject,
+      selectedExamType,
+      profile.uid,
+      profile.displayName,
+      baseSemBp
     );
   }, [
     activeSubject,
     subjectBlueprints,
     selectedBlueprintId,
+    selectedExamType,
     profile.uid,
     profile.displayName,
   ]);
 
-  // Question IDs already used in OTHER sets of the same subject (to keep Sets A, B, C disjoint)
+  // Track which of the 4 ERP exam cycles (Internal I, Internal II, Model Exam, Semester Exam) already exist for this subject
+  const subjectExamCoverage = useMemo(() => {
+    if (!activeSubject) return new Map<ExamType, Paper[]>();
+    const map = new Map<ExamType, Paper[]>();
+    for (const cycle of EXAM_CYCLES) {
+      map.set(
+        cycle.type,
+        existingPapers.filter(
+          (p) => p.subjectId === activeSubject.id && p.examType === cycle.type
+        )
+      );
+    }
+    return map;
+  }, [activeSubject, existingPapers]);
+
+  // Question IDs already used in OTHER sets/exams of the same subject (to keep variants disjoint)
   const otherSetQuestionIds = useMemo(() => {
     if (!activeSubject || !keepSetsDisjoint) return new Set<string>();
     const ids = new Set<string>();
     for (const p of existingPapers) {
-      if (p.subjectId === activeSubject.id && p.setCode !== setCode) {
+      if (
+        p.subjectId === activeSubject.id &&
+        (p.setCode !== setCode || p.examType !== selectedExamType)
+      ) {
         for (const sec of p.sections) {
           for (const q of sec.questions) {
             ids.add(q.questionId);
@@ -136,7 +221,7 @@ export function PaperGeneratorStudio({
       }
     }
     return ids;
-  }, [activeSubject, existingPapers, keepSetsDisjoint, setCode]);
+  }, [activeSubject, existingPapers, keepSetsDisjoint, setCode, selectedExamType]);
 
   // Approved-only pool for the chosen subject
   const approvedSubjectPool = useMemo(() => {
@@ -145,6 +230,25 @@ export function PaperGeneratorStudio({
       (q) => q.subjectId === activeSubject.id && q.status === 'Approved'
     );
   }, [activeSubject, questions]);
+
+  function handleSelectExamType(nextType: ExamType) {
+    setSelectedExamType(nextType);
+    setSelectedBlueprintId('');
+    setSelectedUnits(getExamCycleMeta(nextType).defaultUnits);
+    setDraftSections([]);
+    setGapReport([]);
+    setAiGapAdvice(null);
+    setStatusMessage(null);
+  }
+
+  function toggleUnit(unitNo: number) {
+    setSelectedUnits((prev) => {
+      if (prev.includes(unitNo)) {
+        return prev.length > 1 ? prev.filter((u) => u !== unitNo) : prev;
+      }
+      return [...prev, unitNo].sort((a, b) => a - b);
+    });
+  }
 
   function toSnapshot(
     q: Question,
@@ -186,6 +290,7 @@ export function PaperGeneratorStudio({
     const usedInPaper = new Set<string>();
     const sections: PaperSection[] = [];
     const gaps: GapDetail[] = [];
+    const targetUnitSet = new Set(selectedUnits);
     let runningQNo = 1;
 
     const shuffle = <T,>(arr: T[]): T[] => {
@@ -205,30 +310,44 @@ export function PaperGeneratorStudio({
           : rule.questionsToSet;
 
       if (mode !== 'Manual') {
-        // Priority 1: Approved, exact marks & type, unused (usageCount===0), not in other sets
+        // Priority 1: Approved, inside selected units, exact marks & type, unused, not in other variants
         const tier1 = shuffle(
           approvedSubjectPool.filter(
             (q) =>
               !usedInPaper.has(q.id) &&
               !otherSetQuestionIds.has(q.id) &&
               (!excludeRecentlyUsed || q.usageCount === 0) &&
+              targetUnitSet.has(q.unitNo) &&
               q.marks === rule.marksEach &&
               q.questionType === rule.questionType
           )
         );
-        // Priority 2: Approved, exact marks, not in other sets (allows recently used if excludeRecentlyUsed=false or fallback)
+        // Priority 2: Approved, inside selected units, exact marks (any compatible type)
         const tier2 = shuffle(
           approvedSubjectPool.filter(
             (q) =>
               !usedInPaper.has(q.id) &&
               !otherSetQuestionIds.has(q.id) &&
               !tier1.some((t) => t.id === q.id) &&
+              targetUnitSet.has(q.unitNo) &&
               q.marks === rule.marksEach &&
               (!excludeRecentlyUsed || q.usageCount === 0)
           )
         );
-        // Priority 3 (only if excludeRecentlyUsed is unchecked): previously used approved questions not in other sets
-        const tier3 = !excludeRecentlyUsed
+        // Priority 3: Approved, exact marks in remaining syllabus units
+        const tier3 = shuffle(
+          approvedSubjectPool.filter(
+            (q) =>
+              !usedInPaper.has(q.id) &&
+              !otherSetQuestionIds.has(q.id) &&
+              !tier1.some((t) => t.id === q.id) &&
+              !tier2.some((t) => t.id === q.id) &&
+              q.marks === rule.marksEach &&
+              (!excludeRecentlyUsed || q.usageCount === 0)
+          )
+        );
+        // Priority 4 (only if excludeRecentlyUsed is unchecked): previously used approved questions
+        const tier4 = !excludeRecentlyUsed
           ? shuffle(
               approvedSubjectPool.filter(
                 (q) =>
@@ -236,12 +355,13 @@ export function PaperGeneratorStudio({
                   !otherSetQuestionIds.has(q.id) &&
                   !tier1.some((t) => t.id === q.id) &&
                   !tier2.some((t) => t.id === q.id) &&
+                  !tier3.some((t) => t.id === q.id) &&
                   q.marks === rule.marksEach
               )
             )
           : [];
 
-        const combined = [...tier1, ...tier2, ...tier3];
+        const combined = [...tier1, ...tier2, ...tier3, ...tier4];
         if (combined.length < slotsNeeded) {
           gaps.push({
             part: rule.part,
@@ -331,11 +451,11 @@ export function PaperGeneratorStudio({
 
     if (missingCount > 0 && mode !== 'Manual') {
       setStatusMessage(
-        `${missingCount} slot(s) could not be filled with unused approved ${activeSubject.code} questions (variant stays disjoint from other papers). See gaps below to fix or use AI Fill.`
+        `${missingCount} slot(s) need approved ${activeSubject.code} questions for ${selectedExamType}. Fill gaps below or use AI Fill.`
       );
     } else {
       setStatusMessage(
-        `Confidential paper ${paperCode} composed cleanly using ${mode} mode with approved ${activeSubject.code} questions only.`
+        `${selectedExamType} paper ${paperCode} composed for ${activeSubject.programme} Sem ${activeSubject.semester} (${activeSubject.code}).`
       );
     }
   }
@@ -352,7 +472,7 @@ export function PaperGeneratorStudio({
       questionNo,
       ...(subLabel ? { subLabel } : {}),
       ...(isOrAlternative ? { isOrAlternative } : {}),
-      unitNo: 1,
+      unitNo: selectedUnits[0] || 1,
       topic: 'Unassigned Slot',
       questionType,
       questionText: `[Empty ${marks}-mark ${questionType} slot — click Swap or AI Fill]`,
@@ -409,7 +529,8 @@ export function PaperGeneratorStudio({
         if (emptyIndices.length === 0) continue;
 
         const batchCount = Math.min(emptyIndices.length, 6);
-        const unitIndex = (sIdx % Math.max(activeSubject.units.length, 1)) + 1;
+        const unitIndex =
+          selectedUnits[sIdx % Math.max(selectedUnits.length, 1)] || 1;
         const unit = activeSubject.units.find((u) => u.unitNo === unitIndex);
 
         const res = await fetch('/api/ai/generate-questions', {
@@ -482,7 +603,7 @@ export function PaperGeneratorStudio({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           subjectName: `${activeSubject.code} ${activeSubject.name}`,
-          examType: activeBlueprint.examType,
+          examType: selectedExamType,
           maxMarks: activeBlueprint.maxMarks,
           sections: draftSections,
         }),
@@ -510,7 +631,6 @@ export function PaperGeneratorStudio({
 
   function handleSwapQuestion(q: Question) {
     if (!swapTarget) return;
-    // Never repeat a question inside the same paper
     const alreadyInPaper = draftSections
       .flatMap((s) => s.questions)
       .some((item) => item.questionId === q.id);
@@ -550,7 +670,7 @@ export function PaperGeneratorStudio({
         id,
         paperCode: finalPaperCode,
         subjectCode: activeSubject.code,
-        examType: activeBlueprint.examType,
+        examType: selectedExamType,
         examMonthYear: examMonthYear.trim(),
         version: 1,
       });
@@ -559,7 +679,7 @@ export function PaperGeneratorStudio({
         id,
         paperCode: finalPaperCode,
         qrPayload,
-        title: `${activeSubject.code} ${activeSubject.name} — ${activeBlueprint.examType} [${finalPaperCode}]`,
+        title: `${activeSubject.code} ${activeSubject.name} — ${selectedExamType} (${activeSubject.programme} Sem ${activeSubject.semester}) [${finalPaperCode}]`,
         blueprintId: activeBlueprint.id,
         deptCode: activeSubject.deptCode,
         subjectId: activeSubject.id,
@@ -571,7 +691,7 @@ export function PaperGeneratorStudio({
         semester: activeSubject.semester,
         regulation: activeSubject.regulation,
         academicYear: activeSubject.academicYear,
-        examType: activeBlueprint.examType,
+        examType: selectedExamType,
         examMonthYear: examMonthYear.trim(),
         duration: activeBlueprint.duration,
         maxMarks: activeBlueprint.maxMarks,
@@ -635,7 +755,7 @@ export function PaperGeneratorStudio({
             Generate question paper
           </h1>
           <p className="text-sm font-medium text-slate-600 mt-1">
-            Selects approved questions only for the chosen subject, keeps internal variants disjoint, and stamps an opaque QR &amp; Paper Code (no Set A/B/C shown to students).
+            Compose Internal I, Internal II, Model, or End-Semester papers for UG (Sem 1–6) and PG (Sem 1–4) with QR verification.
           </p>
         </div>
 
@@ -646,22 +766,131 @@ export function PaperGeneratorStudio({
           className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 shadow-sm"
         >
           <Wand2 className="w-4 h-4" />
-          <span>Compose paper</span>
+          <span>Compose {selectedExamType}</span>
         </button>
       </div>
 
-      {/* Config */}
+      {/* Programme, Semester, Exam Cycle & Subject Config */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 shadow-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Subject
+        {/* Row 1: Programme (UG/PG) + Semester + Exam Type */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div className="lg:col-span-3">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Programme level
+            </label>
+            <div className="inline-flex w-full p-1 bg-slate-100 rounded-lg border border-slate-200">
+              {(
+                [
+                  { id: 'ALL', label: 'All' },
+                  { id: 'UG', label: 'UG (6 Sem)' },
+                  { id: 'PG', label: 'PG (4 Sem)' },
+                ] as const
+              ).map((prog) => (
+                <button
+                  key={prog.id}
+                  type="button"
+                  onClick={() => {
+                    setProgrammeFilter(prog.id);
+                    if (prog.id === 'PG' && typeof semesterFilter === 'number' && semesterFilter > 4) {
+                      setSemesterFilter('ALL');
+                    }
+                    setDraftSections([]);
+                  }}
+                  className={`flex-1 px-2.5 py-1.5 text-xs font-bold rounded-md transition-colors whitespace-nowrap ${
+                    programmeFilter === prog.id
+                      ? 'bg-white text-blue-950 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {prog.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Semester
             </label>
             <select
-              value={selectedSubjectId}
+              value={semesterFilter}
+              onChange={(e) => {
+                setSemesterFilter(
+                  e.target.value === 'ALL' ? 'ALL' : Number(e.target.value)
+                );
+                setDraftSections([]);
+              }}
+              className="w-full px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="ALL">All semesters</option>
+              {getSemestersForProgramme(programmeFilter === 'PG' ? 'PG' : 'UG').map(
+                (sem) => (
+                  <option key={sem} value={sem}>
+                    Semester {sem}
+                  </option>
+                )
+              )}
+            </select>
+          </div>
+
+          <div className="lg:col-span-7">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Examination cycle (2 Internals, Model &amp; End Semester per semester)
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {EXAM_CYCLES.map((cycle) => {
+                const active = selectedExamType === cycle.type;
+                const countForSub = subjectExamCoverage.get(cycle.type)?.length || 0;
+                return (
+                  <button
+                    key={cycle.type}
+                    type="button"
+                    onClick={() => handleSelectExamType(cycle.type)}
+                    className={`p-2.5 rounded-lg border text-left transition-all ${
+                      active
+                        ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                        : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-extrabold">{cycle.shortLabel}</span>
+                      <span
+                        className={`text-[11px] font-mono font-bold tabular-nums ${
+                          active
+                            ? 'text-blue-100'
+                            : countForSub > 0
+                              ? 'text-emerald-700'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {countForSub > 0 ? `${countForSub} ready` : cycle.defaultDuration}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[11px] font-medium mt-0.5 truncate ${
+                        active ? 'text-blue-100' : 'text-slate-600'
+                      }`}
+                    >
+                      {cycle.frequencyLabel}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Subject, Pattern, Mode, Variant/Session */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-3 border-t border-slate-100">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Subject ({filteredSubjects.length} available)
+            </label>
+            <select
+              value={activeSubject?.id || ''}
               onChange={(e) => {
                 const nextSubId = e.target.value;
-                const nextSub = subjects.find((s) => s.id === nextSubId);
+                const nextSub = filteredSubjects.find((s) => s.id === nextSubId);
                 setSelectedSubjectId(nextSubId);
                 setSelectedBlueprintId('');
                 setPaperCode(
@@ -671,51 +900,52 @@ export function PaperGeneratorStudio({
                 setGapReport([]);
                 setAiGapAdvice(null);
               }}
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              className="w-full px-3 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
             >
-              {subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.code} ({s.deptCode}) · {s.name} — {s.subjectType}
+              {filteredSubjects.length === 0 ? (
+                <option value="">No subjects for this filter</option>
+              ) : (
+                filteredSubjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} ({s.programme} S{s.semester}) · {s.name}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Paper pattern ({activeBlueprint?.maxMarks || 0}M · {activeBlueprint?.duration || '—'})
+            </label>
+            <select
+              value={selectedBlueprintId}
+              onChange={(e) => {
+                setSelectedBlueprintId(e.target.value);
+                setDraftSections([]);
+                setGapReport([]);
+              }}
+              className="w-full px-3 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="">
+                Auto: {selectedExamType} ({activeBlueprint?.maxMarks || 50}M)
+              </option>
+              {subjectBlueprints.map((bp) => (
+                <option key={bp.id} value={bp.id}>
+                  {bp.name} ({bp.examType} · {bp.maxMarks}M)
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Paper pattern
-            </label>
-            {subjectBlueprints.length > 0 ? (
-              <select
-                value={activeBlueprint?.id || ''}
-                onChange={(e) => {
-                  setSelectedBlueprintId(e.target.value);
-                  setDraftSections([]);
-                  setGapReport([]);
-                }}
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-              >
-                {subjectBlueprints.map((bp) => (
-                  <option key={bp.id} value={bp.id}>
-                    {bp.name} ({bp.examType} · {bp.maxMarks}M)
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className="px-3 py-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg">
-                Default {activeSubject?.subjectType} pattern ({activeBlueprint?.maxMarks || 75}M)
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 mb-1">
               Generation mode
             </label>
             <select
               value={generationMode}
               onChange={(e) => setGenerationMode(e.target.value as GenerationMode)}
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              className="w-full px-3 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
             >
               <option value="Automatic">Automatic (Approved Bank)</option>
               <option value="Semi-Automatic">Semi-Automatic (Fill + Swap)</option>
@@ -725,8 +955,8 @@ export function PaperGeneratorStudio({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Variant pool (internal)
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Variant pool
               </label>
               <select
                 value={setCode}
@@ -736,7 +966,7 @@ export function PaperGeneratorStudio({
                     generateConfidentialPaperCode(activeSubject?.deptCode || 'HC')
                   );
                 }}
-                className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                className="w-full px-2.5 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
               >
                 <option value="Set A">Variant 1</option>
                 <option value="Set B">Variant 2</option>
@@ -744,28 +974,50 @@ export function PaperGeneratorStudio({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Exam session
               </label>
               <input
                 type="text"
                 value={examMonthYear}
                 onChange={(e) => setExamMonthYear(e.target.value)}
-                className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg"
+                className="w-full px-2.5 py-2 text-sm font-medium border border-slate-300 rounded-lg"
               />
             </div>
           </div>
         </div>
 
+        {/* Row 3: Syllabus Unit Scope & Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100 text-xs font-semibold text-slate-700">
-          <div className="flex flex-wrap items-center gap-5">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-slate-800 mr-1">Units scope:</span>
+              {[1, 2, 3, 4, 5].map((u) => {
+                const active = selectedUnits.includes(u);
+                return (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => toggleUnit(u)}
+                    className={`px-2 py-1 rounded border font-mono font-bold transition-colors ${
+                      active
+                        ? 'bg-blue-900 text-white border-blue-900'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    U{u}
+                  </button>
+                );
+              })}
+            </div>
+
             <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
               <input
                 type="checkbox"
                 checked={excludeRecentlyUsed}
                 onChange={(e) => setExcludeRecentlyUsed(e.target.checked)}
               />
-              <span>Avoid previously used questions</span>
+              <span>Avoid used questions</span>
             </label>
             <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
               <input
@@ -773,10 +1025,10 @@ export function PaperGeneratorStudio({
                 checked={keepSetsDisjoint}
                 onChange={(e) => setKeepSetsDisjoint(e.target.checked)}
               />
-              <span>Keep variant pools disjoint</span>
+              <span>Disjoint variants</span>
             </label>
             <div className="highlight-blue inline-flex items-center gap-2 px-3 py-1.5 rounded-lg">
-              <span className="font-bold">Confidential QR code:</span>
+              <span className="font-bold">QR code:</span>
               <span className="font-mono font-extrabold text-blue-950">
                 {paperCode}
               </span>
@@ -796,7 +1048,7 @@ export function PaperGeneratorStudio({
 
           {activeSubject && (
             <span className="font-mono font-bold text-slate-700 tabular-nums">
-              {approvedSubjectPool.length} approved questions available in {activeSubject.code}
+              {approvedSubjectPool.length} approved in {activeSubject.code}
             </span>
           )}
         </div>
@@ -836,7 +1088,7 @@ export function PaperGeneratorStudio({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-extrabold text-amber-950">
-                Blueprint shortfall report for {activeSubject?.code}
+                Blueprint shortfall report for {activeSubject?.code} ({selectedExamType})
               </h2>
               <p className="text-xs font-semibold text-amber-900 mt-0.5">
                 Only approved, non-repeating questions for this subject are eligible. Missing slots:
@@ -930,7 +1182,7 @@ export function PaperGeneratorStudio({
                     id: 'draft_preview',
                     paperCode,
                     subjectCode: activeSubject.code,
-                    examType: activeBlueprint.examType,
+                    examType: selectedExamType,
                     examMonthYear: examMonthYear.trim(),
                     version: 1,
                   })}
@@ -944,15 +1196,15 @@ export function PaperGeneratorStudio({
               <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">
                 Hindustan College · Department {activeSubject.deptCode}
               </h2>
-              <p className="text-xs font-semibold text-slate-700">
-                {activeBlueprint.examType} Examination — {examMonthYear}
+              <p className="text-xs font-bold text-slate-800">
+                {getExamCycleMeta(selectedExamType).label} — {examMonthYear}
               </p>
               <div className="grid grid-cols-2 gap-2 text-left text-xs pt-2 border-t border-slate-200">
                 <p>
                   <span className="font-semibold">Subject:</span> {activeSubject.code} — {activeSubject.name}
                 </p>
                 <p>
-                  <span className="font-semibold">Syllabus:</span> {activeSubject.syllabusCode}
+                  <span className="font-semibold">Programme:</span> {activeSubject.degree} ({activeSubject.programme}) · Sem {activeSubject.semester}
                 </p>
                 <p>
                   <span className="font-semibold">Duration:</span> {activeBlueprint.duration}
@@ -1097,21 +1349,25 @@ export function PaperGeneratorStudio({
               </h3>
 
               <div className="space-y-2 text-xs">
-                <div className={`p-2.5 rounded-lg flex items-center justify-between ${
-                  totalPaperMarks === activeBlueprint.maxMarks
-                    ? 'highlight-emerald'
-                    : 'highlight-amber'
-                }`}>
+                <div
+                  className={`p-2.5 rounded-lg flex items-center justify-between ${
+                    totalPaperMarks === activeBlueprint.maxMarks
+                      ? 'highlight-emerald'
+                      : 'highlight-amber'
+                  }`}
+                >
                   <span className="font-bold">Total paper marks</span>
                   <span className="font-mono font-extrabold tabular-nums">
                     {totalPaperMarks} / {activeBlueprint.maxMarks}
                   </span>
                 </div>
-                <div className={`p-2.5 rounded-lg flex items-center justify-between ${
-                  emptySlotsCount === 0
-                    ? 'bg-slate-50 border border-slate-200 text-slate-800'
-                    : 'highlight-red'
-                }`}>
+                <div
+                  className={`p-2.5 rounded-lg flex items-center justify-between ${
+                    emptySlotsCount === 0
+                      ? 'bg-slate-50 border border-slate-200 text-slate-800'
+                      : 'highlight-red'
+                  }`}
+                >
                   <span className="font-bold">Filled slots</span>
                   <span className="font-mono font-extrabold tabular-nums">
                     {flatDraft.length - emptySlotsCount} / {flatDraft.length}

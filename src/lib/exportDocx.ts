@@ -18,6 +18,7 @@ import {
   generateQrDataUrl,
   getDisplayPaperCode,
 } from './qr';
+import { getExamCycleMeta } from './rbac';
 import type { Paper } from '../types/qapgs';
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -151,7 +152,7 @@ export async function exportPaperToDocx(
       spacing: { after: 180 },
       children: [
         new TextRun({
-          text: `${paper.examType.toUpperCase()} EXAMINATION — ${paper.examMonthYear}`,
+          text: `${getExamCycleMeta(paper.examType).label.toUpperCase()} — ${paper.examMonthYear}`,
           bold: true,
           size: 22,
         }),

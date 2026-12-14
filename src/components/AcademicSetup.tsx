@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { AlertCircle, Building2, Plus, Search, UserPlus, Users } from 'lucide-react';
 import { generateDocId } from '../lib/firebase';
-import { buildSyllabusCode, validateSubjectCode } from '../lib/rbac';
+import {
+  buildSyllabusCode,
+  getSemestersForProgramme,
+  validateSubjectCode,
+} from '../lib/rbac';
 import type {
   CoCode,
   Department,
@@ -41,6 +45,7 @@ export function AcademicSetup({
 }: AcademicSetupProps) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
+  const [programmeFilter, setProgrammeFilter] = useState<'ALL' | ProgrammeType>('ALL');
 
   // Add department modal
   const [showDeptModal, setShowDeptModal] = useState(false);
@@ -88,6 +93,7 @@ export function AcademicSetup({
 
   const filteredSubjects = subjects.filter((s) => {
     if (deptFilter !== 'ALL' && s.deptCode !== deptFilter) return false;
+    if (programmeFilter !== 'ALL' && s.programme !== programmeFilter) return false;
     if (
       search.trim() &&
       !s.code.toLowerCase().includes(search.toLowerCase()) &&
@@ -374,29 +380,54 @@ export function AcademicSetup({
       {/* Subject Directory & Faculty Assignment */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search code, syllabus code, or name..."
-                className="w-full pl-9 pr-3 py-2 text-sm font-medium border border-slate-300 rounded-lg"
-              />
+          <div className="space-y-2.5">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search code, syllabus code, or name..."
+                  className="w-full pl-9 pr-3 py-2 text-sm font-medium border border-slate-300 rounded-lg"
+                />
+              </div>
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="ALL">All depts</option>
+                {departments.map((d) => (
+                  <option key={d.code} value={d.code}>
+                    {d.code}
+                  </option>
+                ))}
+              </select>
             </div>
-            <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
-            >
-              <option value="ALL">All depts</option>
-              {departments.map((d) => (
-                <option key={d.code} value={d.code}>
-                  {d.code}
-                </option>
+
+            <div className="inline-flex w-full p-1 bg-slate-100 rounded-lg border border-slate-200">
+              {(
+                [
+                  { id: 'ALL', label: 'All' },
+                  { id: 'UG', label: 'UG (6 Sem)' },
+                  { id: 'PG', label: 'PG (4 Sem)' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setProgrammeFilter(tab.id)}
+                  className={`flex-1 px-2.5 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap ${
+                    programmeFilter === tab.id
+                      ? 'bg-white text-blue-950 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
               ))}
-            </select>
+            </div>
           </div>
 
           <div className="divide-y divide-slate-200 max-h-[500px] overflow-y-auto">
@@ -421,7 +452,7 @@ export function AcademicSetup({
                 >
                   <div className="flex items-center justify-between text-xs font-mono">
                     <span className="font-bold text-blue-900">
-                      {sub.code} · {sub.deptCode}
+                      {sub.code} · {sub.deptCode} · {sub.programme} S{sub.semester}
                     </span>
                     <span className={activeAssignedCount === 0 ? 'text-amber-800 font-bold' : 'text-slate-600 font-semibold'}>
                       {activeAssignedCount === 0 ? 'Needs active staff' : sub.subjectType}
@@ -461,19 +492,9 @@ export function AcademicSetup({
               </div>
 
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
-                    <Users className="w-4 h-4 text-blue-900" />
-                    <span>Assigned faculty &amp; reviewers</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => openCreateStaffModal(selectedSubject)}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-blue-900 hover:underline"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>+ Create new faculty</span>
-                  </button>
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                  <Users className="w-4 h-4 text-blue-900" />
+                  <span>Assigned faculty &amp; reviewers</span>
                 </div>
 
                 {selectedSubject.assignedFacultyIds.filter((uid) =>
@@ -765,7 +786,19 @@ export function AcademicSetup({
                   </label>
                   <select
                     value={subProgramme}
-                    onChange={(e) => setSubProgramme(e.target.value as ProgrammeType)}
+                    onChange={(e) => {
+                      const nextProg = e.target.value as ProgrammeType;
+                      setSubProgramme(nextProg);
+                      const maxSem = nextProg === 'PG' ? 4 : 6;
+                      const clampedSem = Math.min(subSemester, maxSem);
+                      setSubSemester(clampedSem);
+                      setSubCode(suggestCode(subDeptCode, subType, clampedSem));
+                      if (subDeptCode !== 'LN') {
+                        setSubDegree(
+                          nextProg === 'PG' ? `M.Sc / M.Com ${subDeptCode}` : `B.Sc / B.Tech ${subDeptCode}`
+                        );
+                      }
+                    }}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                   >
                     <option value="UG">UG (Sem 1–6)</option>
@@ -774,20 +807,23 @@ export function AcademicSetup({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Semester
+                    Semester ({subProgramme === 'UG' ? '1–6' : '1–4'})
                   </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={subProgramme === 'UG' ? 6 : 4}
+                  <select
                     value={subSemester}
                     onChange={(e) => {
                       const s = Number(e.target.value);
                       setSubSemester(s);
                       setSubCode(suggestCode(subDeptCode, subType, s));
                     }}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white font-mono"
+                  >
+                    {getSemestersForProgramme(subProgramme).map((sem) => (
+                      <option key={sem} value={sem}>
+                        Semester {sem}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">

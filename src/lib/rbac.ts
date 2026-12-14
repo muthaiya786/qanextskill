@@ -1,11 +1,70 @@
 import type {
+  ExamType,
   ModuleKey,
   PermissionMatrix,
+  ProgrammeType,
   Subject,
   SubjectType,
   UserProfile,
   UserRole,
 } from '../types/qapgs';
+
+export interface ExamCycleMeta {
+  type: ExamType;
+  shortLabel: string;
+  label: string;
+  frequencyLabel: string;
+  defaultDuration: string;
+  defaultMaxMarks: number;
+  defaultUnits: number[];
+}
+
+export const EXAM_CYCLES: ExamCycleMeta[] = [
+  {
+    type: 'Internal I',
+    shortLabel: 'CIA-I',
+    label: 'Internal I (CIA-I)',
+    frequencyLabel: '1st Internal per Sem',
+    defaultDuration: '2 Hours',
+    defaultMaxMarks: 50,
+    defaultUnits: [1, 2],
+  },
+  {
+    type: 'Internal II',
+    shortLabel: 'CIA-II',
+    label: 'Internal II (CIA-II)',
+    frequencyLabel: '2nd Internal per Sem',
+    defaultDuration: '2 Hours',
+    defaultMaxMarks: 50,
+    defaultUnits: [3, 4, 5],
+  },
+  {
+    type: 'Model Exam',
+    shortLabel: 'Model',
+    label: 'Model Exam',
+    frequencyLabel: 'Pre-Semester Mock',
+    defaultDuration: '3 Hours',
+    defaultMaxMarks: 75,
+    defaultUnits: [1, 2, 3, 4, 5],
+  },
+  {
+    type: 'Semester Exam',
+    shortLabel: 'End Sem',
+    label: 'End Semester Exam',
+    frequencyLabel: 'Final University Exam',
+    defaultDuration: '3 Hours',
+    defaultMaxMarks: 75,
+    defaultUnits: [1, 2, 3, 4, 5],
+  },
+];
+
+export function getExamCycleMeta(examType: ExamType): ExamCycleMeta {
+  return EXAM_CYCLES.find((c) => c.type === examType) || EXAM_CYCLES[3];
+}
+
+export function getSemestersForProgramme(programme: ProgrammeType): number[] {
+  return programme === 'PG' ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6];
+}
 
 export interface RoleDefinition {
   role: UserRole;
@@ -94,43 +153,43 @@ export const MODULE_META: Record<
 > = {
   dashboard: {
     label: 'Dashboard',
-    description: 'Overview metrics, pending actions, and notifications',
+    description: 'Overview, pending reviews, and subject readiness',
   },
   academic_setup: {
     label: 'Academic setup',
-    description: 'Manage departments, subject codes, and syllabus codes',
+    description: 'Departments, subject codes, and faculty assignments',
   },
   syllabus: {
     label: 'Syllabus & COs',
-    description: 'Units, topics, Course Outcomes (CO1–CO5), and lock control',
+    description: 'Units, topics, and course outcomes',
   },
   question_bank: {
     label: 'Question bank',
-    description: 'Questions, model answers, AI drafting, and HOD approval',
+    description: 'Questions, answer keys, and approvals',
   },
   paper_patterns: {
     label: 'Paper patterns',
-    description: 'Per-subject mark blueprints validated to max marks',
+    description: 'Section rules and mark totals per subject',
   },
   generate_paper: {
     label: 'Generate paper',
-    description: 'Automatic, semi-automatic, manual composition with QR & blind codes',
+    description: 'Compose exam papers with confidential QR codes',
   },
   review_approval: {
     label: 'Review & approval',
-    description: 'HOD scrutiny workflow, remarks, and version locking',
+    description: 'Approve or return submitted papers',
   },
   paper_history: {
     label: 'Paper history',
-    description: 'Repository, PDF/DOCX export, watermark, and print tracking',
+    description: 'Export PDF, DOCX, and print-ready packs',
   },
   reports: {
     label: 'Reports',
-    description: 'Bloom’s/CO coverage, usage stats, and duplicate audit',
+    description: 'Coverage reports and duplicate check',
   },
   roles_permissions: {
     label: 'Settings',
-    description: 'General settings, role permissions, staff access, and audit logs',
+    description: 'System defaults, permissions, and staff',
   },
 };
 
