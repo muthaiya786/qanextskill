@@ -11,6 +11,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { exportPaperToDocx } from '../lib/exportDocx';
+import { buildPaperQrPayload, getDisplayPaperCode } from '../lib/qr';
+import { QrCodeBadge } from './QrCodeBadge';
 import type {
   AuditLog,
   Paper,
@@ -75,7 +77,8 @@ export function ReviewAndPapers({
       search.trim() &&
       !p.title.toLowerCase().includes(search.toLowerCase()) &&
       !p.subjectCode.toLowerCase().includes(search.toLowerCase()) &&
-      !p.syllabusCode.toLowerCase().includes(search.toLowerCase())
+      !p.syllabusCode.toLowerCase().includes(search.toLowerCase()) &&
+      !getDisplayPaperCode(p).toLowerCase().includes(search.toLowerCase())
     ) {
       return false;
     }
@@ -112,14 +115,14 @@ export function ReviewAndPapers({
     <div className="space-y-6">
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-2xl font-extrabold text-slate-900">
             {mode === 'review_approval'
               ? 'Review & approval'
               : isExamCell
                 ? 'Approved papers & print vault'
                 : 'Paper history & export'}
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm font-medium text-slate-600 mt-1">
             {mode === 'review_approval'
               ? 'Inspect submitted papers and answer keys, approve or return with remarks, and lock versions.'
               : isExamCell
@@ -141,7 +144,7 @@ export function ReviewAndPapers({
                     : 'combined'
               )
             }
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-60 shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm whitespace-nowrap disabled:opacity-60 shrink-0"
           >
             <Download className="w-4 h-4" />
             <span>{exporting ? 'Exporting...' : 'Download DOCX'}</span>
@@ -150,21 +153,21 @@ export function ReviewAndPapers({
       </div>
 
       {/* Filters */}
-      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row gap-3">
+      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row gap-3 shadow-xs">
         <div className="flex-1 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by subject code, syllabus code, or title..."
-            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+            placeholder="Search by subject code, syllabus code, QR paper code, or title..."
+            className="w-full pl-9 pr-3 py-2 text-sm font-medium border border-slate-300 rounded-lg"
           />
         </div>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+          className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
         >
           <option value="ALL">All visible statuses</option>
           {!isExamCell && <option value="Draft">Draft</option>}
@@ -178,14 +181,14 @@ export function ReviewAndPapers({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left List */}
-        <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
+        <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50/70">
             <span>{visiblePapers.length} paper(s)</span>
-            <span className="font-mono">{mode === 'review_approval' ? 'Queue' : 'Repository'}</span>
+            <span className="font-mono text-blue-900">{mode === 'review_approval' ? 'Queue' : 'Repository'}</span>
           </div>
-          <div className="divide-y divide-slate-100 max-h-[650px] overflow-y-auto">
+          <div className="divide-y divide-slate-200 max-h-[650px] overflow-y-auto">
             {visiblePapers.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 text-center text-sm font-semibold text-slate-600">
                 No papers match this filter. Switch the status filter to “All visible statuses” to inspect all records.
               </div>
             ) : (
@@ -200,19 +203,19 @@ export function ReviewAndPapers({
                       setRemarks('');
                     }}
                     className={`w-full text-left p-4 transition-colors ${
-                      active ? 'bg-blue-50/60' : 'hover:bg-slate-50'
+                      active ? 'bg-blue-50 border-l-0' : 'interactive-row'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono font-semibold text-blue-900">
-                        {p.subjectCode} ({p.deptCode}) · {p.setCode} · v{p.version}
+                      <span className="font-mono font-bold text-blue-900">
+                        {p.subjectCode} ({p.deptCode}) · {getDisplayPaperCode(p)} · v{p.version}
                       </span>
                       <PaperStatusText status={p.status} />
                     </div>
-                    <p className="text-sm font-medium text-slate-900 mt-1">
+                    <p className="text-sm font-bold text-slate-900 mt-1">
                       {p.subjectName}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <p className="text-xs font-semibold text-slate-600 mt-1 tabular-nums">
                       {p.examType} · {p.maxMarks}M · {p.downloadCount} exports
                     </p>
                   </button>
@@ -225,12 +228,12 @@ export function ReviewAndPapers({
         {/* Right Preview & Actions */}
         <div className="lg:col-span-8 space-y-5">
           {!selectedPaper ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
+            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm font-semibold text-slate-600">
               Select a paper from the list to inspect, review, print, or export.
             </div>
           ) : (
             <>
-              <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                     {(
@@ -244,9 +247,9 @@ export function ReviewAndPapers({
                         key={m.id}
                         type="button"
                         onClick={() => setViewMode(m.id)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors whitespace-nowrap ${
                           viewMode === m.id
-                            ? 'bg-white text-slate-900 shadow-sm'
+                            ? 'bg-white text-blue-950 shadow-sm'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
@@ -256,7 +259,7 @@ export function ReviewAndPapers({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
-                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={showWatermark}
@@ -267,7 +270,7 @@ export function ReviewAndPapers({
                     <button
                       type="button"
                       onClick={handlePrintPdf}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>Print / PDF</span>
@@ -276,8 +279,8 @@ export function ReviewAndPapers({
                 </div>
 
                 {selectedPaper.reviewRemarks && (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                    <span className="font-semibold">Scrutiny remarks: </span>
+                  <div className="p-3.5 highlight-amber rounded-lg text-xs font-semibold">
+                    <span className="font-bold">Scrutiny remarks: </span>
                     {selectedPaper.reviewRemarks}
                   </div>
                 )}
@@ -404,8 +407,16 @@ export function ReviewAndPapers({
                 )}
 
                 <div className="border border-slate-300 rounded-lg p-5 text-center space-y-2">
-                  <div className="flex justify-end">
-                    <div className="border border-slate-400 px-3 py-1 text-xs font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <QrCodeBadge
+                      payload={
+                        selectedPaper.qrPayload ||
+                        buildPaperQrPayload(selectedPaper)
+                      }
+                      paperCode={getDisplayPaperCode(selectedPaper)}
+                      size={56}
+                    />
+                    <div className="border border-slate-400 px-3 py-1.5 text-xs font-mono">
                       Reg. No: [ _ _ _ _ _ _ _ _ _ ]
                     </div>
                   </div>
@@ -413,7 +424,7 @@ export function ReviewAndPapers({
                     Hindustan College · Department {selectedPaper.deptCode}
                   </h2>
                   <p className="text-xs font-semibold text-slate-700">
-                    {selectedPaper.examType} Examination — {selectedPaper.examMonthYear} ({selectedPaper.setCode})
+                    {selectedPaper.examType} Examination — {selectedPaper.examMonthYear}
                   </p>
                   <div className="grid grid-cols-2 gap-2 text-left text-xs pt-2 border-t border-slate-200">
                     <p>
@@ -472,6 +483,30 @@ export function ReviewAndPapers({
                                       : `${q.questionNo}.`}
                                   </span>
                                   <span>{q.questionText}</span>
+                                  {q.equationLatex && (
+                                    <div className="mt-1.5 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded font-mono text-xs text-slate-800">
+                                      {q.equationLatex}
+                                    </div>
+                                  )}
+                                  {q.diagramImage && (
+                                    <div className="mt-2 border border-slate-200 rounded-lg p-2.5 bg-white inline-block">
+                                      <img
+                                        src={q.diagramImage}
+                                        alt={q.diagramNote || `Question ${q.questionNo} diagram`}
+                                        className="max-h-52 w-auto object-contain rounded"
+                                      />
+                                      {q.diagramNote && (
+                                        <p className="text-[11px] text-slate-500 mt-1 text-center">
+                                          {q.diagramNote}
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+                                  {!q.diagramImage && q.diagramNote && (
+                                    <p className="text-xs italic text-slate-500 mt-1">
+                                      [Figure reference: {q.diagramNote}]
+                                    </p>
+                                  )}
                                   {q.mcqOptions && q.mcqOptions.length > 0 && (
                                     <p className="text-xs text-slate-700 mt-1 pl-6">
                                       {q.mcqOptions
@@ -498,7 +533,7 @@ export function ReviewAndPapers({
                 {(viewMode === 'answer_key' || viewMode === 'combined') && (
                   <div className="space-y-5 pt-4 border-t border-slate-300">
                     <h3 className="text-sm font-bold uppercase text-center text-slate-900">
-                      Examiner Answer Key & Marking Scheme
+                      Examiner Answer Key &amp; Marking Scheme · Code: {getDisplayPaperCode(selectedPaper)}
                     </h3>
                     {selectedPaper.sections.map((sec) => (
                       <div key={sec.part} className="space-y-3">
@@ -566,7 +601,7 @@ function PaperStatusText({ status }: { status: PaperStatus }) {
       : status === 'Rejected'
         ? 'text-red-700'
         : status === 'Submitted' || status === 'Under Review'
-          ? 'text-amber-700'
-          : 'text-slate-500';
-  return <span className={`font-medium ${color}`}>{status}</span>;
+          ? 'text-amber-800'
+          : 'text-slate-600';
+  return <span className={`font-bold ${color}`}>{status}</span>;
 }

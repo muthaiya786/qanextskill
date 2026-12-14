@@ -3,6 +3,7 @@ import {
   BorderStyle,
   Document,
   HeadingLevel,
+  ImageRun,
   Packer,
   Paragraph,
   Table,
@@ -11,6 +12,12 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
+import {
+  buildPaperQrPayload,
+  dataUrlToUint8Array,
+  generateQrDataUrl,
+  getDisplayPaperCode,
+} from './qr';
 import type { Paper } from '../types/qapgs';
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -32,16 +39,95 @@ const DEPT_NAMES: Record<string, string> = {
   LN: 'Department of Languages (Common)',
 };
 
+function detectImageType(dataUrl: string): 'png' | 'jpg' | 'gif' | 'bmp' {
+  if (dataUrl.startsWith('data:image/png')) return 'png';
+  if (dataUrl.startsWith('data:image/gif')) return 'gif';
+  if (dataUrl.startsWith('data:image/bmp')) return 'bmp';
+  return 'jpg';
+}
+
 export async function exportPaperToDocx(
   paper: Paper,
   mode: 'question_paper' | 'answer_key' | 'combined'
 ): Promise<void> {
   const children: Array<Paragraph | Table> = [];
   const deptLabel = DEPT_NAMES[paper.deptCode] || `Department of ${paper.deptCode}`;
+  const paperCode = getDisplayPaperCode(paper);
+  const qrPayload = paper.qrPayload || buildPaperQrPayload(paper);
+
+  let qrBytes: Uint8Array | null = null;
+  try {
+    const qrDataUrl = await generateQrDataUrl(qrPayload, 160);
+    qrBytes = dataUrlToUint8Array(qrDataUrl);
+  } catch {
+    qrBytes = null;
+  }
+
+  // Top Header Strip with QR + Blind Paper Code & Reg No Box (No Set A/B/C shown!)
+  const headerTopRow = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            borders: {
+              top: { style: BorderStyle.NONE, size: 0 },
+              bottom: { style: BorderStyle.NONE, size: 0 },
+              left: { style: BorderStyle.NONE, size: 0 },
+              right: { style: BorderStyle.NONE, size: 0 },
+            },
+            children: [
+              new Paragraph({
+                children: [
+                  ...(qrBytes
+                    ? [
+                        new ImageRun({
+                          data: qrBytes,
+                          transformation: { width: 56, height: 56 },
+                          type: 'png',
+                        }),
+                        new TextRun({ text: '   ' }),
+                      ]
+                    : []),
+                  new TextRun({
+                    text: `Paper Code: ${paperCode}`,
+                    bold: true,
+                    size: 20,
+                  }),
+                ],
+              }),
+            ],
+          }),
+          new TableCell({
+            borders: {
+              top: { style: BorderStyle.SINGLE, size: 4 },
+              bottom: { style: BorderStyle.SINGLE, size: 4 },
+              left: { style: BorderStyle.SINGLE, size: 4 },
+              right: { style: BorderStyle.SINGLE, size: 4 },
+            },
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                children: [
+                  new TextRun({
+                    text: 'Reg. No: [ _ _ _ _ _ _ _ _ _ ]',
+                    bold: true,
+                    size: 20,
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
 
   children.push(
+    headerTopRow,
     new Paragraph({
       alignment: AlignmentType.CENTER,
+      spacing: { before: 120 },
       children: [
         new TextRun({
           text: 'HINDUSTAN COLLEGE OF ARTS & SCIENCE',
@@ -65,7 +151,7 @@ export async function exportPaperToDocx(
       spacing: { after: 180 },
       children: [
         new TextRun({
-          text: `${paper.examType.toUpperCase()} EXAMINATION — ${paper.examMonthYear} (${paper.setCode})`,
+          text: `${paper.examType.toUpperCase()} EXAMINATION — ${paper.examMonthYear}`,
           bold: true,
           size: 22,
         }),
@@ -80,7 +166,7 @@ export async function exportPaperToDocx(
         spacing: { after: 180 },
         children: [
           new TextRun({
-            text: 'EXAMINER ANSWER KEY & MARKING SCHEME (CONFIDENTIAL)',
+            text: `EXAMINER ANSWER KEY & MARKING SCHEME — CODE ${paperCode}`,
             bold: true,
             size: 22,
           }),
@@ -223,6 +309,44 @@ export async function exportPaperToDocx(
             ],
           })
         );
+
+        if (q.equationLatex) {
+          children.push(
+            new Paragraph({
+              spacing: { after: 60 },
+              children: [new TextRun({ text: `   ${q.equationLatex}`, italics: true, size: 20 })],
+            })
+          );
+        }
+
+        if (q.diagramImage) {
+          const imgBytes = dataUrlToUint8Array(q.diagramImage);
+          if (imgBytes) {
+            children.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { before: 40, after: 40 },
+                children: [
+                  new ImageRun({
+                    data: imgBytes,
+                    transformation: { width: 280, height: 170 },
+                    type: detectImageType(q.diagramImage),
+                  }),
+                ],
+              })
+            );
+          }
+        }
+        if (q.diagramNote) {
+          children.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { after: 60 },
+              children: [new TextRun({ text: `Figure: ${q.diagramNote}`, italics: true, size: 18 })],
+            })
+          );
+        }
+
         if (q.mcqOptions && q.mcqOptions.length > 0) {
           const letters = ['A', 'B', 'C', 'D'];
           children.push(
@@ -249,7 +373,7 @@ export async function exportPaperToDocx(
           spacing: { after: 160 },
           children: [
             new TextRun({
-              text: `ANSWER KEY & MARKING SCHEME — ${paper.subjectCode} (${paper.setCode})`,
+              text: `ANSWER KEY & MARKING SCHEME — ${paper.subjectCode} (Code: ${paperCode})`,
               bold: true,
               size: 24,
             }),
@@ -299,12 +423,12 @@ export async function exportPaperToDocx(
 
   const blob = await Packer.toBlob(doc);
   const safeCode = paper.subjectCode.replace(/[^a-zA-Z0-9_-]/g, '');
-  const safeSet = paper.setCode.replace(/\s+/g, '');
+  const safePaperCode = paperCode.replace(/[^a-zA-Z0-9_-]/g, '');
   const suffix =
     mode === 'question_paper'
       ? 'QuestionPaper'
       : mode === 'answer_key'
         ? 'AnswerKey'
         : 'ExaminerPack';
-  downloadBlob(blob, `${safeCode}_${safeSet}_${suffix}.docx`);
+  downloadBlob(blob, `${safeCode}_${safePaperCode}_${suffix}.docx`);
 }

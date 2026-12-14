@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { buildDefaultPatternForSubject } from '../lib/demoData';
 import { generateDocId } from '../lib/firebase';
+import {
+  buildPaperQrPayload,
+  generateConfidentialPaperCode,
+} from '../lib/qr';
+import { QrCodeBadge } from './QrCodeBadge';
 import type {
   Blueprint,
   GenerationMode,
@@ -57,9 +62,13 @@ export function PaperGeneratorStudio({
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     subjects[0]?.id || ''
   );
+  const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>('');
   const [generationMode, setGenerationMode] =
     useState<GenerationMode>('Automatic');
   const [setCode, setSetCode] = useState<'Set A' | 'Set B' | 'Set C'>('Set A');
+  const [paperCode, setPaperCode] = useState<string>(() =>
+    generateConfidentialPaperCode(subjects[0]?.deptCode || 'HC')
+  );
   const [examMonthYear, setExamMonthYear] = useState('April / May 2026');
   const [excludeRecentlyUsed, setExcludeRecentlyUsed] = useState(true);
   const [keepSetsDisjoint, setKeepSetsDisjoint] = useState(true);
@@ -89,17 +98,29 @@ export function PaperGeneratorStudio({
   const activeSubject =
     subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
 
+  const subjectBlueprints = useMemo(() => {
+    if (!activeSubject) return [];
+    return blueprints.filter((b) => b.subjectId === activeSubject.id);
+  }, [activeSubject, blueprints]);
+
   const activeBlueprint = useMemo(() => {
     if (!activeSubject) return null;
     return (
-      blueprints.find((b) => b.subjectId === activeSubject.id) ||
+      subjectBlueprints.find((b) => b.id === selectedBlueprintId) ||
+      subjectBlueprints[0] ||
       buildDefaultPatternForSubject(
         activeSubject,
         profile.uid,
         profile.displayName
       )
     );
-  }, [activeSubject, blueprints, profile.uid, profile.displayName]);
+  }, [
+    activeSubject,
+    subjectBlueprints,
+    selectedBlueprintId,
+    profile.uid,
+    profile.displayName,
+  ]);
 
   // Question IDs already used in OTHER sets of the same subject (to keep Sets A, B, C disjoint)
   const otherSetQuestionIds = useMemo(() => {
@@ -151,6 +172,8 @@ export function PaperGeneratorStudio({
       ...(q.alternativeAnswers ? { alternativeAnswers: q.alternativeAnswers } : {}),
       ...(q.reference ? { reference: q.reference } : {}),
       ...(q.equationLatex ? { equationLatex: q.equationLatex } : {}),
+      ...(q.diagramImage ? { diagramImage: q.diagramImage } : {}),
+      ...(q.diagramNote ? { diagramNote: q.diagramNote } : {}),
     };
   }
 
@@ -308,11 +331,11 @@ export function PaperGeneratorStudio({
 
     if (missingCount > 0 && mode !== 'Manual') {
       setStatusMessage(
-        `${missingCount} slot(s) could not be filled with unused approved ${activeSubject.code} questions (${setCode} stays disjoint from other sets). See gaps below to fix or use AI Fill.`
+        `${missingCount} slot(s) could not be filled with unused approved ${activeSubject.code} questions (variant stays disjoint from other papers). See gaps below to fix or use AI Fill.`
       );
     } else {
       setStatusMessage(
-        `${setCode} composed cleanly using ${mode} mode with approved ${activeSubject.code} questions only.`
+        `Confidential paper ${paperCode} composed cleanly using ${mode} mode with approved ${activeSubject.code} questions only.`
       );
     }
   }
@@ -521,9 +544,22 @@ export function PaperGeneratorStudio({
     setSavingPaper(true);
     try {
       const id = generateDocId('paper');
+      const finalPaperCode =
+        paperCode.trim() || generateConfidentialPaperCode(activeSubject.deptCode);
+      const qrPayload = buildPaperQrPayload({
+        id,
+        paperCode: finalPaperCode,
+        subjectCode: activeSubject.code,
+        examType: activeBlueprint.examType,
+        examMonthYear: examMonthYear.trim(),
+        version: 1,
+      });
+
       const paper: Omit<Paper, 'createdAt' | 'updatedAt'> = {
         id,
-        title: `${activeSubject.code} ${activeSubject.name} — ${activeBlueprint.examType} (${setCode})`,
+        paperCode: finalPaperCode,
+        qrPayload,
+        title: `${activeSubject.code} ${activeSubject.name} — ${activeBlueprint.examType} [${finalPaperCode}]`,
         blueprintId: activeBlueprint.id,
         deptCode: activeSubject.deptCode,
         subjectId: activeSubject.id,
@@ -559,6 +595,7 @@ export function PaperGeneratorStudio({
       await onSavePaper(paper, bankIds);
       setDraftSections([]);
       setGapReport([]);
+      setPaperCode(generateConfidentialPaperCode(activeSubject.deptCode));
     } finally {
       setSavingPaper(false);
     }
@@ -594,11 +631,11 @@ export function PaperGeneratorStudio({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
             Generate question paper
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Selects approved questions only for the chosen subject, keeps Sets A–C disjoint, and reports bank shortfalls clearly.
+          <p className="text-sm font-medium text-slate-600 mt-1">
+            Selects approved questions only for the chosen subject, keeps internal variants disjoint, and stamps an opaque QR &amp; Paper Code (no Set A/B/C shown to students).
           </p>
         </div>
 
@@ -606,24 +643,30 @@ export function PaperGeneratorStudio({
           type="button"
           disabled={!activeSubject || !activeBlueprint}
           onClick={() => buildPaperFromPool(generationMode)}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 shadow-sm"
         >
           <Wand2 className="w-4 h-4" />
-          <span>Compose {setCode}</span>
+          <span>Compose paper</span>
         </button>
       </div>
 
       {/* Config */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 shadow-xs">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="lg:col-span-2">
+          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Subject & pattern
+              Subject
             </label>
             <select
               value={selectedSubjectId}
               onChange={(e) => {
-                setSelectedSubjectId(e.target.value);
+                const nextSubId = e.target.value;
+                const nextSub = subjects.find((s) => s.id === nextSubId);
+                setSelectedSubjectId(nextSubId);
+                setSelectedBlueprintId('');
+                setPaperCode(
+                  generateConfidentialPaperCode(nextSub?.deptCode || 'HC')
+                );
                 setDraftSections([]);
                 setGapReport([]);
                 setAiGapAdvice(null);
@@ -636,6 +679,33 @@ export function PaperGeneratorStudio({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Paper pattern
+            </label>
+            {subjectBlueprints.length > 0 ? (
+              <select
+                value={activeBlueprint?.id || ''}
+                onChange={(e) => {
+                  setSelectedBlueprintId(e.target.value);
+                  setDraftSections([]);
+                  setGapReport([]);
+                }}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                {subjectBlueprints.map((bp) => (
+                  <option key={bp.id} value={bp.id}>
+                    {bp.name} ({bp.examType} · {bp.maxMarks}M)
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="px-3 py-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg">
+                Default {activeSubject?.subjectType} pattern ({activeBlueprint?.maxMarks || 75}M)
+              </div>
+            )}
           </div>
 
           <div>
@@ -656,18 +726,21 @@ export function PaperGeneratorStudio({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Paper set
+                Variant pool (internal)
               </label>
               <select
                 value={setCode}
-                onChange={(e) =>
-                  setSetCode(e.target.value as 'Set A' | 'Set B' | 'Set C')
-                }
+                onChange={(e) => {
+                  setSetCode(e.target.value as 'Set A' | 'Set B' | 'Set C');
+                  setPaperCode(
+                    generateConfidentialPaperCode(activeSubject?.deptCode || 'HC')
+                  );
+                }}
                 className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white"
               >
-                <option value="Set A">Set A</option>
-                <option value="Set B">Set B</option>
-                <option value="Set C">Set C</option>
+                <option value="Set A">Variant 1</option>
+                <option value="Set B">Variant 2</option>
+                <option value="Set C">Variant 3</option>
               </select>
             </div>
             <div>
@@ -684,9 +757,9 @@ export function PaperGeneratorStudio({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100 text-xs font-semibold text-slate-700">
           <div className="flex flex-wrap items-center gap-5">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
+            <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
               <input
                 type="checkbox"
                 checked={excludeRecentlyUsed}
@@ -694,18 +767,35 @@ export function PaperGeneratorStudio({
               />
               <span>Avoid previously used questions</span>
             </label>
-            <label className="inline-flex items-center gap-2 cursor-pointer">
+            <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
               <input
                 type="checkbox"
                 checked={keepSetsDisjoint}
                 onChange={(e) => setKeepSetsDisjoint(e.target.checked)}
               />
-              <span>Keep Sets A / B / C disjoint</span>
+              <span>Keep variant pools disjoint</span>
             </label>
+            <div className="highlight-blue inline-flex items-center gap-2 px-3 py-1.5 rounded-lg">
+              <span className="font-bold">Confidential QR code:</span>
+              <span className="font-mono font-extrabold text-blue-950">
+                {paperCode}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPaperCode(
+                    generateConfidentialPaperCode(activeSubject?.deptCode || 'HC')
+                  )
+                }
+                className="text-blue-900 hover:underline font-bold ml-1"
+              >
+                Regenerate
+              </button>
+            </div>
           </div>
 
           {activeSubject && (
-            <span className="font-mono text-slate-500 tabular-nums">
+            <span className="font-mono font-bold text-slate-700 tabular-nums">
               {approvedSubjectPool.length} approved questions available in {activeSubject.code}
             </span>
           )}
@@ -716,14 +806,14 @@ export function PaperGeneratorStudio({
             {activeBlueprint.sections.map((sec) => (
               <div
                 key={sec.part}
-                className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                className="interactive-card p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
               >
-                <p className="font-semibold text-slate-900">
+                <p className="font-bold text-slate-900">
                   Part {sec.part} · {sec.choiceMode}
                 </p>
-                <p className="text-slate-600 mt-0.5 tabular-nums">
+                <p className="text-slate-700 font-medium mt-0.5 tabular-nums">
                   {sec.questionsToAnswer} of {sec.questionsToSet} × {sec.marksEach}M ={' '}
-                  <span className="font-mono font-semibold text-slate-900">
+                  <span className="font-mono font-extrabold text-blue-900">
                     {sec.questionsToAnswer * sec.marksEach}M
                   </span>
                 </p>
@@ -734,7 +824,7 @@ export function PaperGeneratorStudio({
       </div>
 
       {statusMessage && (
-        <div className="p-3.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-800 flex items-center gap-2.5">
+        <div className="highlight-blue p-3.5 text-sm font-semibold rounded-xl flex items-center gap-2.5">
           <AlertCircle className="w-4 h-4 text-blue-900 shrink-0" />
           <span>{statusMessage}</span>
         </div>
@@ -742,13 +832,13 @@ export function PaperGeneratorStudio({
 
       {/* Bank Gap Diagnostic Banner */}
       {gapReport.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-3">
+        <div className="highlight-amber rounded-xl p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-amber-950">
+              <h2 className="text-sm font-extrabold text-amber-950">
                 Blueprint shortfall report for {activeSubject?.code}
               </h2>
-              <p className="text-xs text-amber-900 mt-0.5">
+              <p className="text-xs font-semibold text-amber-900 mt-0.5">
                 Only approved, non-repeating questions for this subject are eligible. Missing slots:
               </p>
             </div>
@@ -757,7 +847,7 @@ export function PaperGeneratorStudio({
                 type="button"
                 onClick={handleAiExplainGap}
                 disabled={explainingGap}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-950 bg-white border border-amber-300 rounded-lg hover:bg-amber-100"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-amber-950 bg-white border border-amber-300 rounded-lg hover:bg-amber-100"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{explainingGap ? 'Analyzing...' : 'AI explain gap'}</span>
@@ -766,7 +856,7 @@ export function PaperGeneratorStudio({
                 type="button"
                 onClick={handleAiFillMissingSlots}
                 disabled={aiFilling}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-xs"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{aiFilling ? 'Drafting...' : `AI fill ${emptySlotsCount} missing`}</span>
@@ -776,22 +866,22 @@ export function PaperGeneratorStudio({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {gapReport.map((g) => (
-              <div key={g.part} className="bg-white border border-amber-200 rounded-lg p-3 text-xs">
-                <p className="font-semibold text-slate-900">
+              <div key={g.part} className="bg-white border border-amber-200 rounded-lg p-3 text-xs shadow-2xs">
+                <p className="font-bold text-slate-900">
                   Part {g.part} ({g.questionType} · {g.marksEach}M)
                 </p>
-                <p className="text-slate-600 mt-0.5 tabular-nums">
+                <p className="text-slate-700 font-medium mt-0.5 tabular-nums">
                   Needed {g.required} · Found {g.available} ·{' '}
-                  <span className="font-semibold text-red-700">Missing {g.missing}</span>
+                  <span className="font-extrabold text-red-700">Missing {g.missing}</span>
                 </p>
               </div>
             ))}
           </div>
 
           {aiGapAdvice && (
-            <div className="bg-white border border-amber-200 rounded-lg p-4 text-xs text-slate-700 space-y-2">
-              <p className="font-semibold text-slate-900">{aiGapAdvice.summary}</p>
-              <ul className="list-disc pl-4 space-y-1">
+            <div className="bg-white border border-amber-200 rounded-lg p-4 text-xs text-slate-800 space-y-2">
+              <p className="font-bold text-slate-900">{aiGapAdvice.summary}</p>
+              <ul className="list-disc pl-4 space-y-1 font-medium">
                 {aiGapAdvice.stepsToFix.map((step, idx) => (
                   <li key={idx}>{step}</li>
                 ))}
@@ -804,12 +894,16 @@ export function PaperGeneratorStudio({
       {/* Composer & Exam Format Preview */}
       {draftSections.length > 0 && activeSubject && activeBlueprint && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
               <button
                 type="button"
                 onClick={() => setPreviewAnswerKey(!previewAnswerKey)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold border rounded-lg ${
+                  previewAnswerKey
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                    : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                }`}
               >
                 <Eye className="w-3.5 h-3.5" />
                 <span>
@@ -821,17 +915,29 @@ export function PaperGeneratorStudio({
                 type="button"
                 onClick={handleAiCritiquePaper}
                 disabled={critiquing}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{critiquing ? 'Checking balance...' : 'AI scrutiny check'}</span>
               </button>
             </div>
 
-            {/* Official Header */}
+            {/* Official Header with Confidential QR & Blind Paper Code */}
             <div className="border border-slate-300 rounded-lg p-5 space-y-3 text-center">
-              <div className="flex justify-end">
-                <div className="border border-slate-400 px-3 py-1 text-xs font-mono">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <QrCodeBadge
+                  payload={buildPaperQrPayload({
+                    id: 'draft_preview',
+                    paperCode,
+                    subjectCode: activeSubject.code,
+                    examType: activeBlueprint.examType,
+                    examMonthYear: examMonthYear.trim(),
+                    version: 1,
+                  })}
+                  paperCode={paperCode}
+                  size={54}
+                />
+                <div className="border border-slate-400 px-3 py-1.5 text-xs font-mono">
                   Reg. No: [ _ _ _ _ _ _ _ _ _ ]
                 </div>
               </div>
@@ -839,7 +945,7 @@ export function PaperGeneratorStudio({
                 Hindustan College · Department {activeSubject.deptCode}
               </h2>
               <p className="text-xs font-semibold text-slate-700">
-                {activeBlueprint.examType} Examination — {examMonthYear} ({setCode})
+                {activeBlueprint.examType} Examination — {examMonthYear}
               </p>
               <div className="grid grid-cols-2 gap-2 text-left text-xs pt-2 border-t border-slate-200">
                 <p>
@@ -905,6 +1011,30 @@ export function PaperGeneratorStudio({
                                 }`}
                               />
                             </div>
+                            {q.equationLatex && (
+                              <div className="ml-7 mt-1.5 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded font-mono text-xs text-slate-800">
+                                {q.equationLatex}
+                              </div>
+                            )}
+                            {q.diagramImage && (
+                              <div className="ml-7 mt-2 border border-slate-200 rounded-lg p-2.5 bg-white inline-block">
+                                <img
+                                  src={q.diagramImage}
+                                  alt={q.diagramNote || `Question ${q.questionNo} diagram`}
+                                  className="max-h-48 w-auto object-contain rounded"
+                                />
+                                {q.diagramNote && (
+                                  <p className="text-[11px] text-slate-500 mt-1 text-center">
+                                    {q.diagramNote}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            {!q.diagramImage && q.diagramNote && (
+                              <p className="text-xs italic text-slate-500 pl-7">
+                                [Diagram note: {q.diagramNote}]
+                              </p>
+                            )}
                             {q.mcqOptions && q.mcqOptions.length > 0 && (
                               <p className="text-xs text-slate-600 pl-7">
                                 {q.mcqOptions
@@ -917,7 +1047,9 @@ export function PaperGeneratorStudio({
                             </p>
                             {previewAnswerKey && (
                               <div className="ml-7 mt-2 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
-                                <span className="font-semibold text-slate-900">Answer key: </span>
+                                <span className="font-semibold text-slate-900">
+                                  Answer key ({paperCode}):{' '}
+                                </span>
                                 {q.modelAnswer || 'Not specified'}
                               </div>
                             )}
@@ -959,36 +1091,44 @@ export function PaperGeneratorStudio({
           </div>
 
           <div className="lg:col-span-4 space-y-5">
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-slate-900">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
+              <h3 className="text-base font-bold text-slate-900">
                 Live validation
               </h3>
 
               <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Total paper marks</span>
-                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <div className={`p-2.5 rounded-lg flex items-center justify-between ${
+                  totalPaperMarks === activeBlueprint.maxMarks
+                    ? 'highlight-emerald'
+                    : 'highlight-amber'
+                }`}>
+                  <span className="font-bold">Total paper marks</span>
+                  <span className="font-mono font-extrabold tabular-nums">
                     {totalPaperMarks} / {activeBlueprint.maxMarks}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Filled slots</span>
-                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <div className={`p-2.5 rounded-lg flex items-center justify-between ${
+                  emptySlotsCount === 0
+                    ? 'bg-slate-50 border border-slate-200 text-slate-800'
+                    : 'highlight-red'
+                }`}>
+                  <span className="font-bold">Filled slots</span>
+                  <span className="font-mono font-extrabold tabular-nums">
                     {flatDraft.length - emptySlotsCount} / {flatDraft.length}
                   </span>
                 </div>
               </div>
 
               <div className="pt-3 border-t border-slate-100 space-y-2">
-                <p className="text-xs font-medium text-slate-700">
+                <p className="text-xs font-bold text-slate-800">
                   Unit coverage (Marks)
                 </p>
                 {[1, 2, 3, 4, 5].map((u) => (
                   <div key={u} className="flex items-center gap-2 text-xs">
-                    <span className="font-mono text-slate-500 w-12">Unit {u}</span>
-                    <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <span className="font-mono font-bold text-slate-600 w-12">Unit {u}</span>
+                    <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-blue-900"
+                        className="h-full bg-blue-900 rounded-full transition-all duration-300"
                         style={{
                           width: `${Math.min(
                             ((unitCoverage[u] || 0) / Math.max(totalPaperMarks, 1)) * 100 * 2.5,
@@ -997,7 +1137,7 @@ export function PaperGeneratorStudio({
                         }}
                       />
                     </div>
-                    <span className="font-mono text-slate-700 w-8 text-right tabular-nums">
+                    <span className="font-mono font-bold text-slate-900 w-8 text-right tabular-nums">
                       {unitCoverage[u] || 0}M
                     </span>
                   </div>
@@ -1009,7 +1149,7 @@ export function PaperGeneratorStudio({
                   type="button"
                   disabled={savingPaper || emptySlotsCount > 0}
                   onClick={() => handleCommitPaper('Draft')}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                 >
                   <Save className="w-4 h-4" />
                   <span>Save as draft</span>
@@ -1018,7 +1158,7 @@ export function PaperGeneratorStudio({
                   type="button"
                   disabled={savingPaper || emptySlotsCount > 0}
                   onClick={() => handleCommitPaper('Submitted')}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 shadow-sm"
                 >
                   <Send className="w-4 h-4" />
                   <span>Submit for approval</span>
@@ -1027,18 +1167,18 @@ export function PaperGeneratorStudio({
             </div>
 
             {aiCritique && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-xs">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                   <span>AI scrutiny feedback</span>
                 </div>
-                <p className="text-xs text-slate-700 leading-relaxed">
+                <p className="text-xs font-medium text-slate-700 leading-relaxed">
                   {aiCritique.overallVerdict}
                 </p>
                 {aiCritique.strengths?.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold text-emerald-800 mb-1">Strengths</p>
-                    <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
+                  <div className="highlight-emerald p-3 rounded-lg">
+                    <p className="text-xs font-extrabold text-emerald-900 mb-1">Strengths</p>
+                    <ul className="space-y-1 text-xs font-medium list-disc pl-4">
                       {aiCritique.strengths.map((s, i) => (
                         <li key={i}>{s}</li>
                       ))}
@@ -1046,9 +1186,9 @@ export function PaperGeneratorStudio({
                   </div>
                 )}
                 {aiCritique.improvements?.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold text-amber-800 mb-1">Suggestions</p>
-                    <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
+                  <div className="highlight-amber p-3 rounded-lg">
+                    <p className="text-xs font-extrabold text-amber-950 mb-1">Suggestions</p>
+                    <ul className="space-y-1 text-xs font-medium list-disc pl-4">
                       {aiCritique.improvements.map((s, i) => (
                         <li key={i}>{s}</li>
                       ))}
@@ -1063,22 +1203,22 @@ export function PaperGeneratorStudio({
 
       {/* Swap Modal */}
       {swapTarget && activeSubject && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-extrabold text-slate-900">
                 Choose approved replacement ({draftSections[swapTarget.secIdx]?.marksEach} Marks)
               </h2>
               <button
                 type="button"
                 onClick={() => setSwapTarget(null)}
-                className="text-xs text-slate-500 hover:text-slate-900"
+                className="px-3 py-1 text-xs font-bold text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg"
               >
                 Close
               </button>
             </div>
             {swapCandidates.length === 0 ? (
-              <p className="py-8 text-center text-sm text-slate-500">
+              <p className="py-8 text-center text-sm font-medium text-slate-500">
                 No unused approved {draftSections[swapTarget.secIdx]?.marksEach}-mark questions left for {activeSubject.code}. Add and approve more questions in Question bank.
               </p>
             ) : (
@@ -1088,12 +1228,12 @@ export function PaperGeneratorStudio({
                     key={q.id}
                     type="button"
                     onClick={() => handleSwapQuestion(q)}
-                    className="w-full text-left py-3 px-2 hover:bg-slate-50 rounded-lg"
+                    className="interactive-row w-full text-left py-3 px-3 rounded-lg"
                   >
-                    <p className="text-xs font-mono text-slate-500">
+                    <p className="text-xs font-mono font-bold text-blue-900">
                       Unit {q.unitNo} · {q.coCode} · {q.bloomLevel} · {q.difficulty} · Used {q.usageCount}x
                     </p>
-                    <p className="text-sm text-slate-900 mt-1">{q.questionText}</p>
+                    <p className="text-sm font-semibold text-slate-900 mt-1">{q.questionText}</p>
                   </button>
                 ))}
               </div>

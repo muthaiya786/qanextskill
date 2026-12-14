@@ -14,6 +14,9 @@ export type QuestionType =
   | 'ShortAnswer'
   | 'Paragraph'
   | 'Essay'
+  | 'DiagramBased'
+  | 'ProofDerivation'
+  | 'Comprehension'
   | 'CaseStudy'
   | 'Problem';
 
@@ -147,6 +150,7 @@ export interface Question {
   reference?: string;
   equationLatex?: string;
   diagramNote?: string;
+  diagramImage?: string;
   status: QuestionStatus;
   reviewRemarks?: string;
   usageCount: number;
@@ -212,6 +216,8 @@ export interface PaperQuestionSnapshot {
   alternativeAnswers?: string;
   reference?: string;
   equationLatex?: string;
+  diagramNote?: string;
+  diagramImage?: string;
 }
 
 export interface PaperSection {
@@ -243,6 +249,8 @@ export interface Paper {
   duration: string;
   maxMarks: number;
   setCode: 'Set A' | 'Set B' | 'Set C';
+  paperCode?: string;
+  qrPayload?: string;
   instructions: string[];
   generationMode: GenerationMode;
   sections: PaperSection[];

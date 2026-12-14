@@ -51,7 +51,7 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleDefinition> = {
     permissions: [
       'Edit unlocked syllabus units & COs for assigned subjects',
       'Author, AI-draft, and bulk-import unique questions + marking schemes',
-      'Edit per-subject paper patterns and generate Set A / B / C papers',
+      'Edit per-subject paper patterns and generate confidential QR paper variants',
       'View paper history and revise rejected items',
     ],
     restrictions: [
@@ -114,7 +114,7 @@ export const MODULE_META: Record<
   },
   generate_paper: {
     label: 'Generate paper',
-    description: 'Automatic, semi-automatic, manual Set A–C composition',
+    description: 'Automatic, semi-automatic, manual composition with QR & blind codes',
   },
   review_approval: {
     label: 'Review & approval',

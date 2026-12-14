@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   BarChart3,
   BookOpen,
@@ -41,7 +42,7 @@ import { PaperPatternsStudio } from './components/PaperPatternsStudio';
 import { QuestionBankStudio } from './components/QuestionBankStudio';
 import { ReviewAndPapers } from './components/ReviewAndPapers';
 import {
-  authenticateDemoCredential,
+  authenticateDemoCredentialDetailed,
   buildDefaultPatternForSubject,
   DEMO_ACCOUNTS,
   DEPARTMENTS,
@@ -51,6 +52,7 @@ import {
   type DemoAccount,
   type DemoStoreState,
 } from './lib/demoData';
+import { getDisplayPaperCode } from './lib/qr';
 import {
   auth,
   db,
@@ -120,6 +122,9 @@ export default function App() {
   const [activeDeptCode, setActiveDeptCode] = useState<string>('IT');
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('dashboard');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    'general' | 'permissions' | 'staff' | 'logs'
+  >('general');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -326,7 +331,26 @@ export default function App() {
     const savedDept = localStorage.getItem(DEMO_DEPT_STORAGE_KEY) || 'IT';
 
     if (savedDemoUid) {
-      const demoAcc = DEMO_ACCOUNTS.find((a) => a.uid === savedDemoUid);
+      const store = loadDemoState();
+      const staffMatch = store.staffList.find(
+        (u) => u.uid === savedDemoUid && u.status === 'active'
+      );
+      const demoAcc =
+        DEMO_ACCOUNTS.find((a) => a.uid === savedDemoUid) ||
+        (staffMatch
+          ? {
+              uid: staffMatch.uid,
+              email: staffMatch.email,
+              username: staffMatch.email.split('@')[0],
+              password: store.staffCredentials?.[staffMatch.uid] || 'demo123',
+              displayName: staffMatch.displayName,
+              role: staffMatch.role,
+              departmentCode: staffMatch.departmentCode,
+              department: staffMatch.department,
+              designation: staffMatch.designation || 'Faculty',
+              assignedSubjectIds: staffMatch.assignedSubjectIds,
+            }
+          : null);
       if (demoAcc) {
         enterDemoSession(demoAcc, savedDept);
         setAuthReady(true);
@@ -391,8 +415,12 @@ export default function App() {
   function handleDemoLogin(identifier: string, password: string, deptCode?: string) {
     if (isLocked) return;
     setLogoutNotice(null);
-    const matched = authenticateDemoCredential(identifier, password);
-    if (!matched) {
+    const result = authenticateDemoCredentialDetailed(identifier, password);
+    if (!result.account) {
+      if (result.error) {
+        setAuthError(result.error);
+        return;
+      }
       const nextFails = failedAttempts + 1;
       setFailedAttempts(nextFails);
       setAuthError(
@@ -403,7 +431,7 @@ export default function App() {
       return;
     }
     setActiveTab('dashboard');
-    enterDemoSession(matched, deptCode || matched.departmentCode);
+    enterDemoSession(result.account, deptCode || result.account.departmentCode);
   }
 
   function handleQuickDemoLogin(account: DemoAccount, deptCode?: string) {
@@ -939,6 +967,10 @@ export default function App() {
           updatePayload.alternativeAnswers = preparedQ.alternativeAnswers;
         if (preparedQ.reference) updatePayload.reference = preparedQ.reference;
         if (preparedQ.equationLatex) updatePayload.equationLatex = preparedQ.equationLatex;
+        if (preparedQ.diagramImage !== undefined)
+          updatePayload.diagramImage = preparedQ.diagramImage;
+        if (preparedQ.diagramNote !== undefined)
+          updatePayload.diagramNote = preparedQ.diagramNote;
         if (preparedQ.eitherOrPairCode)
           updatePayload.eitherOrPairCode = preparedQ.eitherOrPairCode;
         if (preparedQ.reviewedBy) updatePayload.reviewedBy = preparedQ.reviewedBy;
@@ -1190,7 +1222,7 @@ export default function App() {
                 deptCode: paper.deptCode,
                 recipientUid: '',
                 targetRole: 'hod' as const,
-                title: `Paper submitted: ${paper.subjectCode} (${paper.setCode})`,
+                title: `Paper submitted: ${paper.subjectCode} (${getDisplayPaperCode(paper)})`,
                 message: `${profile.displayName} submitted ${paper.examType} paper for approval.`,
                 category: 'review' as const,
                 relatedId: paper.id,
@@ -1241,7 +1273,7 @@ export default function App() {
       if (paper.status === 'Submitted') {
         await pushNotification(
           'hod',
-          `Paper submitted: ${paper.subjectCode} (${paper.setCode})`,
+          `Paper submitted: ${paper.subjectCode} (${getDisplayPaperCode(paper)})`,
           `${profile.displayName} submitted ${paper.examType} paper for approval.`,
           'review',
           paper.id,
@@ -1283,7 +1315,7 @@ export default function App() {
                 deptCode: paper.deptCode,
                 recipientUid: '',
                 targetRole: 'exam_cell',
-                title: `Ready for Print: ${paper.subjectCode} (${paper.setCode})`,
+                title: `Ready for Print: ${paper.subjectCode} (${getDisplayPaperCode(paper)})`,
                 message: `Approved by ${profile.displayName}.`,
                 category: 'approval',
                 relatedId: paper.id,
@@ -1298,7 +1330,7 @@ export default function App() {
                   deptCode: paper.deptCode,
                   recipientUid: '',
                   targetRole: 'faculty',
-                  title: `Revision Requested: ${paper.subjectCode} (${paper.setCode})`,
+                  title: `Revision Requested: ${paper.subjectCode} (${getDisplayPaperCode(paper)})`,
                   message: remarks,
                   category: 'rejection',
                   relatedId: paper.id,
@@ -1364,7 +1396,7 @@ export default function App() {
       if (decision === 'Approved' || decision === 'Finalized') {
         await pushNotification(
           'exam_cell',
-          `Ready for Print: ${paper.subjectCode} (${paper.setCode})`,
+          `Ready for Print: ${paper.subjectCode} (${getDisplayPaperCode(paper)})`,
           `Approved by ${profile.displayName}.`,
           'approval',
           paper.id,
@@ -1373,7 +1405,7 @@ export default function App() {
       } else if (decision === 'Rejected') {
         await pushNotification(
           'faculty',
-          `Revision Requested: ${paper.subjectCode} (${paper.setCode})`,
+          `Revision Requested: ${paper.subjectCode} (${getDisplayPaperCode(paper)})`,
           remarks,
           'rejection',
           paper.id,
@@ -1526,8 +1558,32 @@ export default function App() {
   ) {
     if (!profile) return;
     if (isDemoMode && demoStore) {
+      let nextSubjects = demoStore.subjects;
+      if (updates.assignedSubjectIds) {
+        const assignedSet = new Set(updates.assignedSubjectIds);
+        nextSubjects = demoStore.subjects.map((sub) => {
+          const hasUser = sub.assignedFacultyIds.includes(targetUser.uid);
+          if (assignedSet.has(sub.id) && !hasUser) {
+            return {
+              ...sub,
+              assignedFacultyIds: [...sub.assignedFacultyIds, targetUser.uid],
+            };
+          }
+          if (!assignedSet.has(sub.id) && hasUser) {
+            return {
+              ...sub,
+              assignedFacultyIds: sub.assignedFacultyIds.filter(
+                (id) => id !== targetUser.uid
+              ),
+            };
+          }
+          return sub;
+        });
+      }
+
       commitDemoStore({
         ...demoStore,
+        subjects: nextSubjects,
         staffList: demoStore.staffList.map((u) =>
           u.uid === targetUser.uid ? { ...u, ...updates } : u
         ),
@@ -1555,6 +1611,25 @@ export default function App() {
         ...updates,
         updatedAt: serverTimestamp(),
       });
+      if (updates.assignedSubjectIds) {
+        const assignedSet = new Set(updates.assignedSubjectIds);
+        for (const sub of allSubjects) {
+          const hasUser = sub.assignedFacultyIds.includes(targetUser.uid);
+          if (assignedSet.has(sub.id) && !hasUser) {
+            await updateDoc(doc(db, 'subjects', sub.id), {
+              assignedFacultyIds: [...sub.assignedFacultyIds, targetUser.uid],
+              updatedAt: serverTimestamp(),
+            });
+          } else if (!assignedSet.has(sub.id) && hasUser) {
+            await updateDoc(doc(db, 'subjects', sub.id), {
+              assignedFacultyIds: sub.assignedFacultyIds.filter(
+                (id) => id !== targetUser.uid
+              ),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
       await appendAuditLog(
         'user',
         targetUser.uid,
@@ -1566,6 +1641,229 @@ export default function App() {
       await loadWorkspaceData(profile);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+    }
+  }
+
+  async function handleCreateStaffMember(
+    newMember: Omit<UserProfile, 'createdAt' | 'updatedAt'>,
+    demoPassword: string
+  ) {
+    if (!profile) return;
+    if (
+      staffList.some(
+        (s) => s.email.toLowerCase() === newMember.email.trim().toLowerCase()
+      )
+    ) {
+      throw new Error(
+        `A staff account with email "${newMember.email}" already exists.`
+      );
+    }
+
+    const cleanMember: UserProfile = {
+      ...newMember,
+      email: newMember.email.trim().toLowerCase(),
+      displayName: newMember.displayName.trim(),
+      departmentCode: newMember.departmentCode.toUpperCase(),
+    };
+
+    if (isDemoMode && demoStore) {
+      const assignedSet = new Set(cleanMember.assignedSubjectIds);
+      const nextSubjects = demoStore.subjects.map((sub) =>
+        assignedSet.has(sub.id) && !sub.assignedFacultyIds.includes(cleanMember.uid)
+          ? {
+              ...sub,
+              assignedFacultyIds: [...sub.assignedFacultyIds, cleanMember.uid],
+            }
+          : sub
+      );
+      commitDemoStore({
+        ...demoStore,
+        staffList: [...demoStore.staffList, cleanMember],
+        staffCredentials: {
+          ...(demoStore.staffCredentials || {}),
+          [cleanMember.uid]: demoPassword.trim() || 'demo123',
+        },
+        subjects: nextSubjects,
+        auditLogs: [
+          {
+            id: generateDocId('log'),
+            deptCode: cleanMember.departmentCode,
+            entityType: 'user',
+            entityId: cleanMember.uid,
+            entityTitle: cleanMember.displayName,
+            action: 'Staff Account Created',
+            remarks: `${cleanMember.role.toUpperCase()} · ${cleanMember.departmentCode} · ${cleanMember.assignedSubjectIds.length} subject(s)`,
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            actorRole: profile.role,
+          },
+          ...demoStore.auditLogs,
+        ],
+      });
+      return;
+    }
+
+    try {
+      await setDoc(doc(db, 'users', cleanMember.uid), {
+        ...cleanMember,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const assignedSet = new Set(cleanMember.assignedSubjectIds);
+      for (const sub of allSubjects) {
+        if (assignedSet.has(sub.id) && !sub.assignedFacultyIds.includes(cleanMember.uid)) {
+          await updateDoc(doc(db, 'subjects', sub.id), {
+            assignedFacultyIds: [...sub.assignedFacultyIds, cleanMember.uid],
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await appendAuditLog(
+        'user',
+        cleanMember.uid,
+        cleanMember.displayName,
+        'Staff Account Created',
+        `${cleanMember.role.toUpperCase()} · ${cleanMember.departmentCode}`,
+        cleanMember.departmentCode
+      );
+      await loadWorkspaceData(profile);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${cleanMember.uid}`);
+    }
+  }
+
+  async function handleReassignStaffSubjects(params: {
+    subjectIds: string[];
+    fromUserUid?: string;
+    toUserUid?: string;
+    deactivateFromUser?: boolean;
+  }) {
+    if (!profile) return;
+    const { subjectIds, fromUserUid, toUserUid, deactivateFromUser } = params;
+    const subjectIdSet = new Set(subjectIds);
+    const targetStaff = staffList.find((u) => u.uid === toUserUid);
+    const sourceStaff = staffList.find((u) => u.uid === fromUserUid);
+
+    if (isDemoMode && demoStore) {
+      const nextSubjects = demoStore.subjects.map((sub) => {
+        if (!subjectIdSet.has(sub.id)) return sub;
+        let nextIds = fromUserUid
+          ? sub.assignedFacultyIds.filter((id) => id !== fromUserUid)
+          : [...sub.assignedFacultyIds];
+        if (toUserUid && !nextIds.includes(toUserUid)) {
+          nextIds = [...nextIds, toUserUid];
+        }
+        return { ...sub, assignedFacultyIds: nextIds };
+      });
+
+      const nextStaffList = demoStore.staffList.map((u) => {
+        if (fromUserUid && u.uid === fromUserUid) {
+          return {
+            ...u,
+            assignedSubjectIds: u.assignedSubjectIds.filter(
+              (sid) => !subjectIdSet.has(sid)
+            ),
+            ...(deactivateFromUser ? { status: 'inactive' as const } : {}),
+          };
+        }
+        if (toUserUid && u.uid === toUserUid) {
+          return {
+            ...u,
+            assignedSubjectIds: Array.from(
+              new Set([...u.assignedSubjectIds, ...subjectIds])
+            ),
+          };
+        }
+        return u;
+      });
+
+      const actionLabel = deactivateFromUser
+        ? 'Staff Deactivated & Subjects Reassigned'
+        : 'Subjects Reassigned';
+      const remarksText = [
+        sourceStaff ? `From: ${sourceStaff.displayName}` : '',
+        targetStaff ? `To: ${targetStaff.displayName}` : 'Left unassigned',
+        `Subjects: ${subjectIds.length}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      commitDemoStore({
+        ...demoStore,
+        subjects: nextSubjects,
+        staffList: nextStaffList,
+        auditLogs: [
+          {
+            id: generateDocId('log'),
+            deptCode:
+              targetStaff?.departmentCode ||
+              sourceStaff?.departmentCode ||
+              activeDeptCode,
+            entityType: 'user',
+            entityId: fromUserUid || toUserUid || 'reassignment',
+            entityTitle:
+              sourceStaff?.displayName ||
+              targetStaff?.displayName ||
+              'Subject Reassignment',
+            action: actionLabel,
+            remarks: remarksText,
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            actorRole: profile.role,
+          },
+          ...demoStore.auditLogs,
+        ],
+      });
+      return;
+    }
+
+    try {
+      for (const sub of allSubjects) {
+        if (!subjectIdSet.has(sub.id)) continue;
+        let nextIds = fromUserUid
+          ? sub.assignedFacultyIds.filter((id) => id !== fromUserUid)
+          : [...sub.assignedFacultyIds];
+        if (toUserUid && !nextIds.includes(toUserUid)) {
+          nextIds = [...nextIds, toUserUid];
+        }
+        await updateDoc(doc(db, 'subjects', sub.id), {
+          assignedFacultyIds: nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (sourceStaff) {
+        await updateDoc(doc(db, 'users', sourceStaff.uid), {
+          assignedSubjectIds: sourceStaff.assignedSubjectIds.filter(
+            (sid) => !subjectIdSet.has(sid)
+          ),
+          ...(deactivateFromUser ? { status: 'inactive' } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (targetStaff) {
+        await updateDoc(doc(db, 'users', targetStaff.uid), {
+          assignedSubjectIds: Array.from(
+            new Set([...targetStaff.assignedSubjectIds, ...subjectIds])
+          ),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await appendAuditLog(
+        'user',
+        fromUserUid || toUserUid || 'reassignment',
+        sourceStaff?.displayName || targetStaff?.displayName || 'Subject Reassignment',
+        deactivateFromUser
+          ? 'Staff Deactivated & Subjects Reassigned'
+          : 'Subjects Reassigned',
+        `${subjectIds.length} subject(s) updated`,
+        targetStaff?.departmentCode || sourceStaff?.departmentCode || activeDeptCode
+      );
+      await loadWorkspaceData(profile);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'users');
     }
   }
 
@@ -1684,149 +1982,174 @@ export default function App() {
     : allowedModules[0] || 'dashboard';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      {/* Desktop Sidebar */}
-      <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200">
-        <div className="px-5 py-4 border-b border-slate-200">
-          <span className="font-display text-base font-bold tracking-tight text-slate-900 block">
-            Hindustan College · QAPGS
-          </span>
-          <span className="text-xs text-slate-500 mt-0.5 block">
-            {ROLE_DEFINITIONS[effectiveRole].label} · {activeDept.code}
-          </span>
-        </div>
-
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {allowedModules.map((mod) => {
-            const active = currentTab === mod;
-            return (
-              <button
-                key={mod}
-                type="button"
-                onClick={() => setActiveTab(mod)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-blue-900 text-white'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                {TAB_ICONS[mod]}
-                <span>{MODULE_META[mod].label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="p-4 border-t border-slate-200">
-          <p className="text-xs font-semibold text-slate-900 truncate">
-            {profile.displayName}
-          </p>
-          <p className="text-xs text-slate-500 truncate mt-0.5">{profile.email}</p>
-        </div>
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="no-print fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-900/40"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <aside className="relative w-72 max-w-xs bg-white h-full flex flex-col border-r border-slate-200 z-10">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <span className="font-display text-base font-bold text-slate-900 block">
-                  Hindustan College · QAPGS
-                </span>
-                <span className="text-xs text-slate-500">
-                  {ROLE_DEFINITIONS[effectiveRole].label} · {activeDept.code}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {allowedModules.map((mod) => {
-                const active = currentTab === mod;
-                return (
-                  <button
-                    key={mod}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(mod);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg whitespace-nowrap ${
-                      active
-                        ? 'bg-blue-900 text-white'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {TAB_ICONS[mod]}
-                    <span>{MODULE_META[mod].label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="p-4 border-t border-slate-200">
-              <p className="text-xs font-semibold text-slate-900 truncate">
-                {profile.displayName}
-              </p>
-              <p className="text-xs text-slate-500 truncate mt-0.5">{profile.email}</p>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="no-print h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-slate-900 truncate">
-                {MODULE_META[currentTab].label}
-              </h2>
-              <p className="text-xs text-slate-500 hidden sm:block truncate">
-                {MODULE_META[currentTab].description}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            {loadingData && (
-              <span className="text-xs text-slate-500">Syncing...</span>
-            )}
-            <span className="text-xs text-slate-600 hidden md:inline">
-              {effectiveRole === 'exam_cell'
-                ? 'Exam Cell Print Desk'
-                : `${activeDept.name} (${activeDept.code}) + Common Languages (LN)`}
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+        {/* Desktop Sidebar */}
+        <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200">
+          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70">
+            <span className="font-display text-base font-extrabold tracking-tight text-slate-900 block">
+              Hindustan College · QAPGS
             </span>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Logout</span>
-            </button>
+            <span className="text-xs font-bold text-blue-900 mt-0.5 block">
+              {ROLE_DEFINITIONS[effectiveRole].label} · {activeDept.code}
+            </span>
           </div>
-        </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+            {allowedModules.map((mod) => {
+              const active = currentTab === mod;
+              return (
+                <button
+                  key={mod}
+                  type="button"
+                  onClick={() => setActiveTab(mod)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm rounded-lg transition-all whitespace-nowrap ${
+                    active
+                      ? 'bg-blue-900 text-white font-bold shadow-sm'
+                      : 'text-slate-700 font-semibold hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  {TAB_ICONS[mod]}
+                  <span>{MODULE_META[mod].label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="p-4 border-t border-slate-200 bg-slate-50/60">
+            <p className="text-xs font-bold text-slate-900 truncate">
+              {profile.displayName}
+            </p>
+            <p className="text-xs font-medium text-slate-600 truncate mt-0.5">
+              {profile.email}
+            </p>
+          </div>
+        </aside>
+
+        {/* Mobile Drawer */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <div className="no-print fixed inset-0 z-50 lg:hidden flex">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 bg-slate-900/45"
+                onClick={() => setMobileMenuOpen(false)}
+              />
+              <motion.aside
+                initial={{ x: -280 }}
+                animate={{ x: 0 }}
+                exit={{ x: -280 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="relative w-72 max-w-xs bg-white h-full flex flex-col border-r border-slate-200 z-10"
+              >
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+                  <div>
+                    <span className="font-display text-base font-extrabold text-slate-900 block">
+                      Hindustan College · QAPGS
+                    </span>
+                    <span className="text-xs font-bold text-blue-900">
+                      {ROLE_DEFINITIONS[effectiveRole].label} · {activeDept.code}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="p-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+                  {allowedModules.map((mod) => {
+                    const active = currentTab === mod;
+                    return (
+                      <button
+                        key={mod}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(mod);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm rounded-lg whitespace-nowrap ${
+                          active
+                            ? 'bg-blue-900 text-white font-bold shadow-sm'
+                            : 'text-slate-700 font-semibold hover:bg-slate-100'
+                        }`}
+                      >
+                        {TAB_ICONS[mod]}
+                        <span>{MODULE_META[mod].label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                <div className="p-4 border-t border-slate-200 bg-slate-50/60">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {profile.displayName}
+                  </p>
+                  <p className="text-xs font-medium text-slate-600 truncate mt-0.5">
+                    {profile.email}
+                  </p>
+                </div>
+              </motion.aside>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* Main Content */}
+        <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+          <header className="no-print h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 -ml-2 text-slate-700 hover:text-slate-900 rounded-lg"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-slate-900 truncate">
+                  {MODULE_META[currentTab].label}
+                </h2>
+                <p className="text-xs font-medium text-slate-600 hidden sm:block truncate">
+                  {MODULE_META[currentTab].description}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              {loadingData && (
+                <span className="text-xs font-semibold text-blue-900">Syncing...</span>
+              )}
+              <span className="text-xs font-bold text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg hidden md:inline whitespace-nowrap">
+                {effectiveRole === 'exam_cell'
+                  ? 'Exam Cell Print Desk'
+                  : `${activeDept.name} (${activeDept.code}) + Common Languages (LN)`}
+              </span>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 hover:border-slate-400 whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={currentTab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
           {currentTab === 'dashboard' && (
             <OverviewDashboard
               profile={profile}
@@ -1840,7 +2163,14 @@ export default function App() {
               seeding={seeding}
               onSeedStarterData={handleSeedStarterData}
               onMarkNotificationRead={handleMarkNotificationRead}
-              onNavigate={setActiveTab}
+              onNavigate={(tab) => {
+                if (tab === 'roles_permissions') setSettingsInitialTab('general');
+                setActiveTab(tab);
+              }}
+              onOpenStaffSettings={() => {
+                setSettingsInitialTab('staff');
+                setActiveTab('roles_permissions');
+              }}
             />
           )}
 
@@ -1852,6 +2182,7 @@ export default function App() {
               staffList={staffList}
               onSaveDepartment={handleSaveDepartment}
               onSaveSubject={handleSaveSubject}
+              onCreateStaffMember={handleCreateStaffMember}
             />
           )}
 
@@ -1946,11 +2277,14 @@ export default function App() {
               onUpdatePermissionMatrix={handleUpdatePermissionMatrix}
               onResetPermissionMatrix={handleResetPermissionMatrix}
               onUpdateStaffMember={handleUpdateStaffMember}
+              onCreateStaffMember={handleCreateStaffMember}
+              onReassignStaffSubjects={handleReassignStaffSubjects}
             />
           )}
 
           {currentTab === 'roles_permissions' && (
             <AnalyticsAndStaff
+              key={`settings_${settingsInitialTab}`}
               mode="roles_permissions"
               profile={profile}
               effectiveRole={effectiveRole}
@@ -1969,10 +2303,16 @@ export default function App() {
               onUpdatePermissionMatrix={handleUpdatePermissionMatrix}
               onResetPermissionMatrix={handleResetPermissionMatrix}
               onUpdateStaffMember={handleUpdateStaffMember}
+              onCreateStaffMember={handleCreateStaffMember}
+              onReassignStaffSubjects={handleReassignStaffSubjects}
+              initialSettingsTab={settingsInitialTab}
             />
           )}
-        </main>
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

@@ -10,18 +10,53 @@
   html,
   body {
     font-family: var(--font-sans);
+    font-weight: 500;
     background-color: #f8fafc;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  h1,
+  h1 {
+    font-family: var(--font-display);
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
   h2,
   h3,
   h4 {
     font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.015em;
     text-wrap: balance;
+  }
+
+  label {
+    font-weight: 600;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition:
+      background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.985);
+  }
+
+  :is(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid #1e3a8a;
+    outline-offset: 2px;
   }
 }
 
@@ -29,10 +64,77 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Interactive design system helpers */
+.interactive-card {
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.interactive-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(30, 58, 138, 0.32);
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.12);
+}
+
+.interactive-row {
+  transition:
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.interactive-row:hover {
+  background-color: #f1f5f9;
+}
+
+.highlight-blue {
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #172554;
+}
+
+.highlight-amber {
+  background-color: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #78350f;
+}
+
+.highlight-emerald {
+  background-color: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #064e3b;
+}
+
+.highlight-red {
+  background-color: #fef2f2;
+  border: 1px solid #fca5a5;
+  color: #7f1d1d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .interactive-card:hover,
+  button:not(:disabled):active {
+    transform: none !important;
+  }
+}
+
 @media print {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    font-weight: 400 !important;
   }
 
   .no-print {

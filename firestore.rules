@@ -133,7 +133,7 @@ service cloud.firestore {
           'id', 'deptCode', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
           'questionText', 'normalizedText', 'mcqOptions', 'correctOption', 'marks', 'difficulty',
           'bloomLevel', 'coCode', 'eitherOrPairCode', 'modelAnswer', 'markSplit',
-          'alternativeAnswers', 'reference', 'equationLatex', 'diagramNote', 'status',
+          'alternativeAnswers', 'reference', 'equationLatex', 'diagramImage', 'diagramNote', 'status',
           'reviewRemarks', 'usageCount', 'lastUsedAt', 'createdBy',
           'createdByName', 'reviewedBy', 'createdAt', 'updatedAt'
         ])
@@ -143,7 +143,7 @@ service cloud.firestore {
         && data.subjectCode is string && data.subjectCode.size() >= 2 && data.subjectCode.size() <= 20
         && data.unitNo is int && data.unitNo >= 1 && data.unitNo <= 8
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160
-        && data.questionType in ['MCQ', 'FillBlanks', 'TrueFalse', 'MatchFollowing', 'ShortAnswer', 'Paragraph', 'Essay', 'CaseStudy', 'Problem']
+        && data.questionType in ['MCQ', 'FillBlanks', 'TrueFalse', 'MatchFollowing', 'ShortAnswer', 'Paragraph', 'Essay', 'CaseStudy', 'Problem', 'DiagramBased', 'ProofDerivation', 'Comprehension']
         && data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 4000
         && (!('normalizedText' in data) || (data.normalizedText is string && data.normalizedText.size() <= 4000))
         && (!('mcqOptions' in data) || (data.mcqOptions is list && data.mcqOptions.size() <= 4 && (data.mcqOptions.size() == 0 || data.mcqOptions[0] is string)))
@@ -159,6 +159,7 @@ service cloud.firestore {
         && (!('alternativeAnswers' in data) || (data.alternativeAnswers is string && data.alternativeAnswers.size() <= 1500))
         && (!('reference' in data) || (data.reference is string && data.reference.size() <= 300))
         && (!('equationLatex' in data) || (data.equationLatex is string && data.equationLatex.size() <= 1000))
+        && (!('diagramImage' in data) || (data.diagramImage is string && data.diagramImage.size() <= 220000))
         && (!('diagramNote' in data) || (data.diagramNote is string && data.diagramNote.size() <= 500))
         && data.status in ['Draft', 'Submitted', 'Approved', 'Rejected']
         && (!('reviewRemarks' in data) || (data.reviewRemarks is string && data.reviewRemarks.size() <= 1000))
@@ -213,7 +214,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'title', 'blueprintId', 'deptCode', 'subjectId', 'subjectCode', 'subjectName', 'syllabusCode',
           'programme', 'degree', 'semester', 'regulation', 'academicYear',
-          'examType', 'examMonthYear', 'duration', 'maxMarks', 'setCode',
+          'examType', 'examMonthYear', 'duration', 'maxMarks', 'setCode', 'paperCode', 'qrPayload',
           'instructions', 'generationMode', 'sections', 'status', 'reviewRemarks',
           'version', 'watermarkText', 'createdBy', 'createdByName', 'approvedBy',
           'approvedByName', 'printedBy', 'printedAt', 'downloadCount',
@@ -237,6 +238,8 @@ service cloud.firestore {
         && data.duration is string && data.duration.size() >= 2 && data.duration.size() <= 60
         && data.maxMarks is int && data.maxMarks >= 10 && data.maxMarks <= 200
         && data.setCode in ['Set A', 'Set B', 'Set C']
+        && (!('paperCode' in data) || (data.paperCode is string && data.paperCode.size() >= 4 && data.paperCode.size() <= 40))
+        && (!('qrPayload' in data) || (data.qrPayload is string && data.qrPayload.size() <= 240))
         && data.instructions is list && data.instructions.size() <= 10
         && (data.instructions.size() == 0 || (data.instructions[0] is string && data.instructions[0].size() <= 300))
         && data.generationMode in ['Automatic', 'Semi-Automatic', 'Manual']
@@ -312,12 +315,14 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser()
         && isValidId(userId)
-        && isOwner(userId)
         && isValidUser(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().status == 'active'
-        && (isBootstrappedAdminEmail() ? incoming().role in ['admin', 'hod', 'faculty', 'exam_cell'] : incoming().role == 'faculty');
+        && (
+          (isAdmin() && incoming().role in ['admin', 'hod', 'faculty', 'exam_cell']) ||
+          (isOwner(userId) && (isBootstrappedAdminEmail() ? incoming().role in ['admin', 'hod', 'faculty', 'exam_cell'] : incoming().role == 'faculty'))
+        );
 
       allow update: if isVerifiedUser()
         && isValidId(userId)
@@ -409,7 +414,7 @@ service cloud.firestore {
             'deptCode', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType', 'questionText',
             'normalizedText', 'mcqOptions', 'correctOption', 'marks', 'difficulty', 'bloomLevel', 'coCode',
             'eitherOrPairCode', 'modelAnswer', 'markSplit', 'alternativeAnswers',
-            'reference', 'equationLatex', 'diagramNote', 'status', 'reviewRemarks', 'reviewedBy',
+            'reference', 'equationLatex', 'diagramImage', 'diagramNote', 'status', 'reviewRemarks', 'reviewedBy',
             'usageCount', 'lastUsedAt', 'updatedAt'
           ])) ||
           (isFaculty()
@@ -419,7 +424,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'deptCode', 'unitNo', 'topic', 'questionType', 'questionText', 'normalizedText', 'mcqOptions', 'correctOption',
               'marks', 'difficulty', 'bloomLevel', 'coCode', 'eitherOrPairCode',
-              'modelAnswer', 'markSplit', 'alternativeAnswers', 'reference', 'equationLatex', 'diagramNote',
+              'modelAnswer', 'markSplit', 'alternativeAnswers', 'reference', 'equationLatex', 'diagramImage', 'diagramNote',
               'status', 'updatedAt'
             ])) ||
           (isFaculty()

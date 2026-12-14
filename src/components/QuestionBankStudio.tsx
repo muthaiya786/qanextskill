@@ -5,14 +5,17 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  ImagePlus,
   Plus,
   Search,
   Send,
   Sparkles,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import { generateDocId } from '../lib/firebase';
+import { compressDiagramImage } from '../lib/qr';
 import { computeTextSimilarity, normalizeQuestionText } from '../lib/rbac';
 import type {
   BloomLevel,
@@ -52,8 +55,11 @@ const QUESTION_TYPES: Array<{ value: QuestionType; label: string; defaultMarks: 
   { value: 'ShortAnswer', label: 'Short Answer (2M)', defaultMarks: 2 },
   { value: 'Paragraph', label: 'Paragraph (5M)', defaultMarks: 5 },
   { value: 'Essay', label: 'Essay / Long Answer (10M)', defaultMarks: 10 },
-  { value: 'Problem', label: 'Lab Problem (25M)', defaultMarks: 25 },
-  { value: 'CaseStudy', label: 'Case Study', defaultMarks: 10 },
+  { value: 'DiagramBased', label: 'Diagram / Architecture (5M)', defaultMarks: 5 },
+  { value: 'ProofDerivation', label: 'Derivation / Proof (5M)', defaultMarks: 5 },
+  { value: 'Comprehension', label: 'Comprehension / Grammar (5M)', defaultMarks: 5 },
+  { value: 'Problem', label: 'Numerical / Lab Problem (10–25M)', defaultMarks: 10 },
+  { value: 'CaseStudy', label: 'Case Study (10M)', defaultMarks: 10 },
   { value: 'MCQ', label: 'MCQ (1M)', defaultMarks: 1 },
   { value: 'FillBlanks', label: 'Fill in the Blanks', defaultMarks: 1 },
   { value: 'TrueFalse', label: 'True / False', defaultMarks: 1 },
@@ -131,6 +137,8 @@ export function QuestionBankStudio({
   const [formAltAnswers, setFormAltAnswers] = useState('');
   const [formRef, setFormRef] = useState('');
   const [formEquation, setFormEquation] = useState('');
+  const [formDiagramNote, setFormDiagramNote] = useState('');
+  const [formDiagramImage, setFormDiagramImage] = useState('');
   const [formPairCode, setFormPairCode] = useState('');
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
@@ -219,6 +227,8 @@ export function QuestionBankStudio({
     setFormAltAnswers(prefill?.alternativeAnswers || '');
     setFormRef(prefill?.reference || '');
     setFormEquation(prefill?.equationLatex || '');
+    setFormDiagramNote(prefill?.diagramNote || '');
+    setFormDiagramImage(prefill?.diagramImage || '');
     setFormPairCode(prefill?.eitherOrPairCode || '');
     setAiNotice(null);
     setDuplicateAlert(null);
@@ -247,10 +257,25 @@ export function QuestionBankStudio({
     setFormAltAnswers(q.alternativeAnswers || '');
     setFormRef(q.reference || '');
     setFormEquation(q.equationLatex || '');
+    setFormDiagramNote(q.diagramNote || '');
+    setFormDiagramImage(q.diagramImage || '');
     setFormPairCode(q.eitherOrPairCode || '');
     setAiNotice(null);
     setDuplicateAlert(null);
     setShowEditor(true);
+  }
+
+  async function handleDiagramUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressDiagramImage(file);
+      setFormDiagramImage(dataUrl);
+      setAiNotice(null);
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : 'Unable to process diagram image.');
+    }
+    e.target.value = '';
   }
 
   async function handleAiAnalyzeQuestion() {
@@ -380,6 +405,8 @@ export function QuestionBankStudio({
         ...(formAltAnswers.trim() ? { alternativeAnswers: formAltAnswers.trim() } : {}),
         ...(formRef.trim() ? { reference: formRef.trim() } : {}),
         ...(formEquation.trim() ? { equationLatex: formEquation.trim() } : {}),
+        ...(formDiagramNote.trim() ? { diagramNote: formDiagramNote.trim() } : {}),
+        ...(formDiagramImage ? { diagramImage: formDiagramImage } : {}),
         status: targetStatus,
         usageCount: existing ? existing.usageCount : 0,
         createdBy: existing ? existing.createdBy : profile.uid,
@@ -633,33 +660,33 @@ export function QuestionBankStudio({
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
             Question bank & answer keys
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm font-medium text-slate-600 mt-1">
             Department-scoped questions with cross-department uniqueness checks, Unicode Tamil/Hindi/Math support, and HOD approval.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap">
-            <FileSpreadsheet className="w-4 h-4" />
+          <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shadow-xs">
+            <FileSpreadsheet className="w-4 h-4 text-slate-700" />
             <span>Import CSV</span>
             <input type="file" accept=".csv" onChange={handleCsvUpload} className="hidden" />
           </label>
           <button
             type="button"
             onClick={handleCsvExport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shadow-xs"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4 text-slate-700" />
             <span>Export CSV</span>
           </button>
           <button
             type="button"
             onClick={() => openNewEditor()}
             disabled={subjects.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap disabled:opacity-50 shadow-xs"
           >
             <Plus className="w-4 h-4" />
             <span>Add question</span>
@@ -673,7 +700,7 @@ export function QuestionBankStudio({
               setShowAiModal(true);
             }}
             disabled={subjects.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-50 shadow-sm"
           >
             <Sparkles className="w-4 h-4" />
             <span>AI draft questions</span>
@@ -682,27 +709,27 @@ export function QuestionBankStudio({
       </div>
 
       {importFeedback && (
-        <div className="p-3.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-800">
+        <div className="highlight-blue p-3.5 text-sm font-semibold rounded-xl">
           {importFeedback}
         </div>
       )}
 
       {/* Filters */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 shadow-xs">
         <div className="lg:col-span-2 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search question text, topic, or code..."
-            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+            className="w-full pl-9 pr-3 py-2 text-sm font-medium border border-slate-300 rounded-lg"
           />
         </div>
         <select
           value={subjectFilter}
           onChange={(e) => setSubjectFilter(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+          className="px-3 py-2 text-sm font-semibold text-slate-800 border border-slate-300 rounded-lg bg-white"
         >
           <option value="ALL">All visible subjects</option>
           {subjects.map((s) => (
@@ -714,7 +741,7 @@ export function QuestionBankStudio({
         <select
           value={unitFilter}
           onChange={(e) => setUnitFilter(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+          className="px-3 py-2 text-sm font-semibold text-slate-800 border border-slate-300 rounded-lg bg-white"
         >
           <option value="ALL">All units</option>
           {[1, 2, 3, 4, 5].map((u) => (
@@ -726,7 +753,7 @@ export function QuestionBankStudio({
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+          className="px-3 py-2 text-sm font-semibold text-slate-800 border border-slate-300 rounded-lg bg-white"
         >
           <option value="ALL">All types</option>
           {QUESTION_TYPES.map((t) => (
@@ -738,7 +765,7 @@ export function QuestionBankStudio({
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+          className="px-3 py-2 text-sm font-semibold text-slate-800 border border-slate-300 rounded-lg bg-white"
         >
           <option value="ALL">All statuses</option>
           <option value="Draft">Draft</option>
@@ -750,17 +777,17 @@ export function QuestionBankStudio({
 
       {/* Master-Detail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
-            <span>{filteredQuestions.length} questions</span>
-            <span className="font-mono tabular-nums">
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between text-xs font-bold text-slate-700">
+            <span className="tabular-nums">{filteredQuestions.length} questions</span>
+            <span className="font-mono font-bold text-emerald-700 tabular-nums">
               {filteredQuestions.filter((q) => q.status === 'Approved').length} approved
             </span>
           </div>
 
           <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
             {filteredQuestions.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
+              <div className="p-10 text-center text-sm font-medium text-slate-500">
                 No questions match your filters. Use “Add question” or “AI draft questions” to populate this subject.
               </div>
             ) : (
@@ -774,20 +801,20 @@ export function QuestionBankStudio({
                       setSelectedQuestionId(q.id);
                       setReviewRemark('');
                     }}
-                    className={`w-full text-left p-4 transition-colors ${
-                      active ? 'bg-blue-50/60' : 'hover:bg-slate-50'
+                    className={`interactive-row w-full text-left p-4 ${
+                      active ? 'bg-blue-50/90 ring-1 ring-inset ring-blue-200' : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span className="font-mono">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                      <span className="font-mono font-bold text-blue-900">
                         {q.subjectCode} ({q.deptCode}) · U{q.unitNo} · {q.marks}M · {q.coCode}
                       </span>
                       <StatusText status={q.status} />
                     </div>
-                    <p className="text-sm font-medium text-slate-900 mt-1.5 line-clamp-2">
+                    <p className="text-sm font-bold text-slate-900 mt-1.5 line-clamp-2">
                       {q.questionText}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1.5">
+                    <p className="text-xs font-semibold text-slate-500 mt-1.5">
                       {q.topic} · {q.bloomLevel} · {q.difficulty} · Used {q.usageCount}x
                     </p>
                   </button>
@@ -797,17 +824,17 @@ export function QuestionBankStudio({
           </div>
         </div>
 
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6">
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 shadow-xs">
           {!selectedQuestion ? (
-            <div className="py-16 text-center text-sm text-slate-500">
+            <div className="py-16 text-center text-sm font-semibold text-slate-500">
               Select a question to inspect its full prompt, model answer, and marking points.
             </div>
           ) : (
             <div className="space-y-5">
-              <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
+              <div className="highlight-blue p-3.5 rounded-lg flex items-start justify-between gap-4">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono">
-                    <span className="font-semibold text-blue-900">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700 font-mono font-bold">
+                    <span className="text-blue-950 font-extrabold">
                       {selectedQuestion.subjectCode}
                     </span>
                     <span>·</span>
@@ -821,7 +848,7 @@ export function QuestionBankStudio({
                     <span>·</span>
                     <span>{selectedQuestion.coCode}</span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs font-semibold text-slate-600 mt-1">
                     Topic: {selectedQuestion.topic} · {selectedQuestion.bloomLevel} · {selectedQuestion.difficulty}
                   </p>
                 </div>
@@ -829,27 +856,43 @@ export function QuestionBankStudio({
               </div>
 
               <div>
-                <h3 className="text-xs font-semibold text-slate-500 mb-1.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Question prompt
                 </h3>
-                <p className="text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
+                <p className="text-sm font-semibold text-slate-900 leading-relaxed whitespace-pre-wrap">
                   {selectedQuestion.questionText}
                 </p>
                 {selectedQuestion.equationLatex && (
-                  <p className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded font-mono text-xs text-slate-700">
+                  <p className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded font-mono font-semibold text-xs text-slate-800">
                     {selectedQuestion.equationLatex}
                   </p>
                 )}
+                {(selectedQuestion.diagramImage || selectedQuestion.diagramNote) && (
+                  <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                    {selectedQuestion.diagramImage && (
+                      <img
+                        src={selectedQuestion.diagramImage}
+                        alt={selectedQuestion.diagramNote || 'Question diagram'}
+                        className="max-h-56 rounded border border-slate-200 bg-white"
+                      />
+                    )}
+                    {selectedQuestion.diagramNote && (
+                      <p className="text-xs font-semibold text-slate-700 italic">
+                        Figure: {selectedQuestion.diagramNote}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {selectedQuestion.mcqOptions && selectedQuestion.mcqOptions.length > 0 && (
-                  <ul className="mt-3 space-y-1 text-xs text-slate-700">
+                  <ul className="mt-3 space-y-1 text-xs font-medium text-slate-800">
                     {selectedQuestion.mcqOptions.map((opt, idx) => (
                       <li key={idx}>
-                        <span className="font-mono font-semibold">
+                        <span className="font-mono font-bold">
                           ({String.fromCharCode(65 + idx)})
                         </span>{' '}
                         {opt}
                         {selectedQuestion.correctOption === opt && (
-                          <span className="ml-2 text-emerald-700 font-medium">
+                          <span className="ml-2 text-emerald-700 font-bold">
                             — Correct answer
                           </span>
                         )}
@@ -860,10 +903,10 @@ export function QuestionBankStudio({
               </div>
 
               <div className="pt-4 border-t border-slate-100">
-                <h3 className="text-xs font-semibold text-slate-500 mb-1.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Model answer & marking scheme
                 </h3>
-                <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                <p className="text-sm font-medium text-slate-800 leading-relaxed whitespace-pre-wrap">
                   {selectedQuestion.modelAnswer || 'No model answer added yet.'}
                 </p>
                 {selectedQuestion.markSplit.length > 0 && (
@@ -873,8 +916,8 @@ export function QuestionBankStudio({
                         key={idx}
                         className="px-3 py-2 flex items-center justify-between text-xs"
                       >
-                        <span className="text-slate-700">{ms.point}</span>
-                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                        <span className="font-medium text-slate-800">{ms.point}</span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
                           {ms.marks}M
                         </span>
                       </div>
@@ -884,9 +927,9 @@ export function QuestionBankStudio({
               </div>
 
               {selectedQuestion.reviewRemarks && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                  <span className="font-semibold">Reviewer remarks: </span>
-                  {selectedQuestion.reviewRemarks}
+                <div className="highlight-amber p-3.5 rounded-lg text-xs">
+                  <span className="font-bold">Reviewer remarks: </span>
+                  <span className="font-medium">{selectedQuestion.reviewRemarks}</span>
                 </div>
               )}
 
@@ -899,7 +942,7 @@ export function QuestionBankStudio({
                     <button
                       type="button"
                       onClick={() => openEditEditor(selectedQuestion)}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+                      className="px-3 py-1.5 text-xs font-bold text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
                     >
                       Edit question & key
                     </button>
@@ -913,7 +956,7 @@ export function QuestionBankStudio({
                         questionText: `${selectedQuestion.questionText} (Revised variant)`,
                       })
                     }
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Clone variant</span>
@@ -927,7 +970,7 @@ export function QuestionBankStudio({
                         onClick={() =>
                           onSaveQuestion({ ...selectedQuestion, status: 'Submitted' }, false)
                         }
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-xs"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>Submit for approval</span>
@@ -941,7 +984,7 @@ export function QuestionBankStudio({
                     <button
                       type="button"
                       onClick={() => onDeleteQuestion(selectedQuestion.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 ml-auto"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-red-700 border border-red-200 rounded-lg hover:bg-red-50 ml-auto"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete</span>
@@ -950,13 +993,16 @@ export function QuestionBankStudio({
                 </div>
 
                 {isReviewer && selectedQuestion.status !== 'Approved' && (
-                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                    <p className="text-xs font-bold text-slate-800">
+                      HOD / Reviewer decision
+                    </p>
                     <input
                       type="text"
                       value={reviewRemark}
                       onChange={(e) => setReviewRemark(e.target.value)}
                       placeholder="Optional approval note or required rejection remark..."
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                      className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
                     />
                     <div className="flex items-center gap-2">
                       <button
@@ -968,7 +1014,7 @@ export function QuestionBankStudio({
                             reviewRemark || 'Approved by HOD / Reviewer'
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600 shadow-xs"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Approve question</span>
@@ -982,7 +1028,7 @@ export function QuestionBankStudio({
                             reviewRemark || 'Please refine clarity or marking scheme.'
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-red-800 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
                       >
                         <XCircle className="w-3.5 h-3.5" />
                         <span>Reject with remarks</span>
@@ -998,17 +1044,17 @@ export function QuestionBankStudio({
 
       {/* Editor Modal */}
       {showEditor && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-slate-900">
+              <h2 className="text-lg font-extrabold text-slate-900">
                 {editingId ? 'Edit question & answer key' : 'Author question & answer key'}
               </h2>
               <button
                 type="button"
                 onClick={handleAiAnalyzeQuestion}
                 disabled={aiAnalyzing}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-60"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{aiAnalyzing ? 'Analyzing...' : 'AI auto-tag & draft key'}</span>
@@ -1016,14 +1062,14 @@ export function QuestionBankStudio({
             </div>
 
             {aiNotice && (
-              <div className="p-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700">
+              <div className="highlight-blue p-3 text-xs font-semibold rounded-lg">
                 {aiNotice}
               </div>
             )}
             {duplicateAlert && (
-              <div className="p-3 text-xs bg-red-50 border border-red-200 rounded-lg text-red-900 flex items-start gap-2">
+              <div className="highlight-red p-3.5 text-xs rounded-lg flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{duplicateAlert}</span>
+                <span className="font-bold">{duplicateAlert}</span>
               </div>
             )}
 
@@ -1307,11 +1353,63 @@ export function QuestionBankStudio({
               </div>
             </div>
 
+            {/* Optional Diagram / Figure Upload */}
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800">
+                    Diagram / figure attachment (optional)
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    Upload architecture diagrams, graphs, circuits, or geometric figures (JPEG/PNG).
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>{formDiagramImage ? 'Replace diagram' : 'Upload diagram'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleDiagramUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {formDiagramImage && (
+                <div className="relative inline-block">
+                  <img
+                    src={formDiagramImage}
+                    alt="Uploaded diagram preview"
+                    className="max-h-44 rounded border border-slate-200 bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setFormDiagramImage('')}
+                    className="absolute -top-2 -right-2 p-1 bg-white border border-slate-300 rounded-full text-slate-600 hover:text-red-700"
+                    title="Remove diagram"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <input
+                  type="text"
+                  value={formDiagramNote}
+                  onChange={(e) => setFormDiagramNote(e.target.value)}
+                  placeholder="Figure caption / diagram instruction (e.g. Fig 1: ER Schema with Cardinality)"
+                  className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setShowEditor(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg"
+                className="px-4 py-2 text-sm font-bold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
               >
                 Cancel
               </button>
@@ -1319,7 +1417,7 @@ export function QuestionBankStudio({
                 type="button"
                 disabled={saving}
                 onClick={() => handleSaveForm('Draft')}
-                className="px-4 py-2 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
+                className="px-4 py-2 text-sm font-bold text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-50"
               >
                 Save as draft
               </button>
@@ -1327,7 +1425,7 @@ export function QuestionBankStudio({
                 type="button"
                 disabled={saving}
                 onClick={() => handleSaveForm('Submitted')}
-                className="px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                className="px-4 py-2 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm"
               >
                 Submit for approval
               </button>
@@ -1336,7 +1434,7 @@ export function QuestionBankStudio({
                   type="button"
                   disabled={saving}
                   onClick={() => handleSaveForm('Approved')}
-                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
+                  className="px-4 py-2 text-sm font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600 shadow-sm"
                 >
                   Save & approve
                 </button>
@@ -1348,21 +1446,21 @@ export function QuestionBankStudio({
 
       {/* AI Batch Modal */}
       {showAiModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
+                <h2 className="text-lg font-extrabold text-slate-900">
                   AI question & marking scheme generator
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs font-medium text-slate-600 mt-0.5">
                   Automatically screens generated drafts against all departments to block duplicates.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAiModal(false)}
-                className="text-xs text-slate-500 hover:text-slate-900"
+                className="px-3 py-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg"
               >
                 Close
               </button>
@@ -1511,20 +1609,24 @@ export function QuestionBankStudio({
             </form>
 
             {aiError && (
-              <div className="p-3 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg">
+              <div className="highlight-red p-3 text-sm font-semibold rounded-lg">
                 {aiError}
               </div>
             )}
 
             {aiDrafts.length > 0 && (
               <div className="space-y-4">
-                <p className="text-xs font-medium text-slate-600">
+                <p className="text-xs font-bold text-slate-700">
                   Review and select unique drafts to save into your question bank:
                 </p>
                 {aiDrafts.map((d, idx) => (
                   <div
                     key={idx}
-                    className="p-4 border border-slate-200 rounded-lg space-y-2"
+                    className={`interactive-card p-4 border rounded-lg space-y-2 ${
+                      d.duplicateMatch
+                        ? 'highlight-red'
+                        : 'border-slate-200 bg-white'
+                    }`}
                   >
                     <div className="flex items-start gap-3">
                       <input
@@ -1539,21 +1641,21 @@ export function QuestionBankStudio({
                         className="mt-1"
                       />
                       <div className="flex-1 space-y-1.5">
-                        <div className="flex items-center justify-between text-xs font-mono text-slate-500">
+                        <div className="flex items-center justify-between text-xs font-mono font-bold text-slate-600">
                           <span>
                             {d.topic} · {aiMarks}M · {aiBloom} · {aiCo}
                           </span>
                           {d.duplicateMatch && (
-                            <span className="text-red-700 font-semibold">
+                            <span className="text-red-800 font-extrabold">
                               Blocked: duplicate in {d.duplicateMatch}
                             </span>
                           )}
                         </div>
-                        <p className="text-sm font-medium text-slate-900">
+                        <p className="text-sm font-bold text-slate-900">
                           {d.questionText}
                         </p>
-                        <p className="text-xs text-slate-600">
-                          <span className="font-semibold">Model answer: </span>
+                        <p className="text-xs font-medium text-slate-700">
+                          <span className="font-bold text-slate-900">Model answer: </span>
                           {d.modelAnswer}
                         </p>
                       </div>
@@ -1566,7 +1668,7 @@ export function QuestionBankStudio({
                     type="button"
                     disabled={savingAiDrafts}
                     onClick={() => handleCommitAiDrafts('Draft')}
-                    className="px-4 py-2 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
+                    className="px-4 py-2 text-sm font-bold text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-50"
                   >
                     Save as drafts
                   </button>
@@ -1574,7 +1676,7 @@ export function QuestionBankStudio({
                     type="button"
                     disabled={savingAiDrafts}
                     onClick={() => handleCommitAiDrafts('Submitted')}
-                    className="px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                    className="px-4 py-2 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm"
                   >
                     Save & submit for approval
                   </button>
@@ -1583,7 +1685,7 @@ export function QuestionBankStudio({
                       type="button"
                       disabled={savingAiDrafts}
                       onClick={() => handleCommitAiDrafts('Approved')}
-                      className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
+                      className="px-4 py-2 text-sm font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-600 shadow-sm"
                     >
                       Save & approve
                     </button>
@@ -1601,7 +1703,7 @@ export function QuestionBankStudio({
 function StatusText({ status }: { status: QuestionStatus }) {
   if (status === 'Approved') {
     return (
-      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
         <CheckCircle2 className="w-3.5 h-3.5" />
         <span>Approved</span>
       </span>
@@ -1609,14 +1711,14 @@ function StatusText({ status }: { status: QuestionStatus }) {
   }
   if (status === 'Rejected') {
     return (
-      <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700">
+      <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700">
         <XCircle className="w-3.5 h-3.5" />
         <span>Rejected</span>
       </span>
     );
   }
   if (status === 'Submitted') {
-    return <span className="text-xs font-medium text-amber-700">Submitted</span>;
+    return <span className="text-xs font-bold text-amber-800">Submitted</span>;
   }
-  return <span className="text-xs font-medium text-slate-500">Draft</span>;
+  return <span className="text-xs font-bold text-slate-600">Draft</span>;
 }

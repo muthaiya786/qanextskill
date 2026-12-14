@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FilePlus2,
   Sparkles,
+  UserPlus,
 } from 'lucide-react';
 import { ROLE_DEFINITIONS } from '../lib/rbac';
 import type {
@@ -34,6 +35,7 @@ interface OverviewDashboardProps {
   onSeedStarterData: () => Promise<void>;
   onMarkNotificationRead: (notifId: string) => Promise<void>;
   onNavigate: (tab: ModuleKey) => void;
+  onOpenStaffSettings?: () => void;
 }
 
 export function OverviewDashboard({
@@ -49,6 +51,7 @@ export function OverviewDashboard({
   onSeedStarterData,
   onMarkNotificationRead,
   onNavigate,
+  onOpenStaffSettings,
 }: OverviewDashboardProps) {
   const roleDef = ROLE_DEFINITIONS[effectiveRole];
 
@@ -84,14 +87,15 @@ export function OverviewDashboard({
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium text-slate-500">
+          <p className="text-xs font-bold uppercase tracking-wider text-blue-900">
             Hindustan College · {activeDept.name} ({activeDept.code})
           </p>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
             Welcome, {profile.displayName}
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Viewing as {roleDef.label} in {activeDept.code} — {roleDef.summary}
+          <p className="text-sm font-medium text-slate-600 mt-1">
+            Viewing as <strong className="text-slate-900">{roleDef.label}</strong> in{' '}
+            <strong className="text-slate-900">{activeDept.code}</strong> — {roleDef.summary}
           </p>
         </div>
 
@@ -100,7 +104,7 @@ export function OverviewDashboard({
             <button
               type="button"
               onClick={() => onNavigate('generate_paper')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm whitespace-nowrap shrink-0"
             >
               <FilePlus2 className="w-4 h-4" />
               <span>Generate paper</span>
@@ -111,7 +115,7 @@ export function OverviewDashboard({
             <button
               type="button"
               onClick={() => onNavigate('paper_history')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm whitespace-nowrap shrink-0"
             >
               <FileCheck2 className="w-4 h-4" />
               <span>Open approved papers</span>
@@ -121,14 +125,14 @@ export function OverviewDashboard({
       </div>
 
       {subjects.length === 0 && (effectiveRole === 'admin' || effectiveRole === 'hod') && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="highlight-blue rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <Database className="w-5 h-5 text-blue-900 shrink-0 mt-0.5" />
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-bold text-slate-900">
                 Initialize Hindustan multi-department catalog
               </h2>
-              <p className="text-sm text-slate-600 mt-0.5">
+              <p className="text-sm font-medium text-slate-700 mt-0.5">
                 Load all 5 departments (IT, CS, CM, MA, LN), 16 validated subjects with syllabus codes, per-subject patterns, and starter approved questions.
               </p>
             </div>
@@ -137,7 +141,7 @@ export function OverviewDashboard({
             type="button"
             onClick={onSeedStarterData}
             disabled={seeding}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-lg hover:bg-blue-900 whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <span>{seeding ? 'Loading catalog...' : 'Load multi-department starter data'}</span>
             <ArrowRight className="w-4 h-4" />
@@ -152,21 +156,25 @@ export function OverviewDashboard({
             label="Ready for print"
             value={approvedPapers}
             note="Approved & finalized papers"
+            tone={approvedPapers > 0 ? 'highlight' : 'neutral'}
           />
           <MetricCard
             label="Printed / issued"
             value={printedPapers}
             note="Marked issued by Exam Cell"
+            tone="emerald"
           />
           <MetricCard
             label="Total paper downloads"
             value={papers.reduce((sum, p) => sum + (p.downloadCount || 0), 0)}
             note="Tracked PDF & DOCX exports"
+            tone="neutral"
           />
           <MetricCard
             label="Access scope"
             value="Approved only"
             note="Drafts & raw bank hidden"
+            tone="highlight"
           />
         </div>
       ) : (
@@ -175,16 +183,19 @@ export function OverviewDashboard({
             label="Approved questions"
             value={approvedQuestions}
             note={`${questions.length} total in ${activeDept.code} (+ LN)`}
+            tone="emerald"
           />
           <MetricCard
             label="Papers generated"
             value={papers.length}
             note={`${approvedPapers + printedPapers} approved or printed`}
+            tone="highlight"
           />
           <MetricCard
             label="Pending approvals"
             value={pendingQuestions + pendingPapers}
             note={`${pendingQuestions} questions · ${pendingPapers} papers`}
+            tone={pendingQuestions + pendingPapers > 0 ? 'amber' : 'neutral'}
           />
           <MetricCard
             label="Visible subjects"
@@ -194,32 +205,33 @@ export function OverviewDashboard({
                 ? `${lowThresholdSubjects.length} need more approved questions`
                 : 'All subject banks healthy'
             }
+            tone={lowThresholdSubjects.length > 0 ? 'amber' : 'neutral'}
           />
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Action Queue */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">
-              Action queue & alerts
+            <h2 className="text-base font-bold text-slate-900">
+              Action queue &amp; alerts
             </h2>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">
+            <span className="text-xs font-mono font-bold text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-md tabular-nums">
               {unreadNotifications.length} unread
             </span>
           </div>
 
-          <div className="divide-y divide-slate-100">
+          <div className="space-y-3">
             {effectiveRole !== 'exam_cell' && (pendingQuestions > 0 || pendingPapers > 0) && (
-              <div className="py-3.5 flex items-center justify-between gap-4">
+              <div className="p-3.5 highlight-amber rounded-lg flex items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
-                  <FileCheck2 className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <FileCheck2 className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-sm font-medium text-slate-900">
+                    <p className="text-sm font-bold text-amber-950">
                       Items awaiting HOD scrutiny
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs font-medium text-amber-900 mt-0.5">
                       {pendingQuestions} question(s) and {pendingPapers} paper(s) submitted for review.
                     </p>
                   </div>
@@ -236,7 +248,7 @@ export function OverviewDashboard({
                             : 'paper_history'
                       )
                     }
-                    className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
+                    className="px-3 py-1.5 text-xs font-bold text-amber-950 bg-white border border-amber-300 rounded-lg hover:bg-amber-100 whitespace-nowrap shrink-0"
                   >
                     Open queue
                   </button>
@@ -245,14 +257,14 @@ export function OverviewDashboard({
             )}
 
             {effectiveRole !== 'exam_cell' && (rejectedQuestions > 0 || rejectedPapers > 0) && (
-              <div className="py-3.5 flex items-center justify-between gap-4">
+              <div className="p-3.5 highlight-red rounded-lg flex items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-sm font-medium text-slate-900">
+                    <p className="text-sm font-bold text-red-950">
                       Returned items with remarks
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs font-medium text-red-900 mt-0.5">
                       {rejectedQuestions} question(s) and {rejectedPapers} paper(s) need correction.
                     </p>
                   </div>
@@ -266,97 +278,101 @@ export function OverviewDashboard({
                         : 'question_bank'
                     )
                   }
-                  className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 text-xs font-bold text-red-900 bg-white border border-red-300 rounded-lg hover:bg-red-100 whitespace-nowrap shrink-0"
                 >
                   Revise now
                 </button>
               </div>
             )}
 
-            {effectiveRole !== 'exam_cell' &&
-              canQuestionBank &&
-              lowThresholdSubjects.slice(0, 4).map((sub) => {
-                const count = questions.filter(
-                  (q) => q.subjectId === sub.id && q.status === 'Approved'
-                ).length;
-                return (
-                  <div
-                    key={sub.id}
-                    className="py-3.5 flex items-center justify-between gap-4"
-                  >
-                    <div className="flex items-start gap-3">
-                      <BookOpen className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-sm font-medium text-slate-900">
-                          {sub.code} · {sub.name}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                          {count} of {sub.minQuestionThreshold} approved questions ready ({sub.subjectType})
-                        </p>
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
+              {effectiveRole !== 'exam_cell' &&
+                canQuestionBank &&
+                lowThresholdSubjects.slice(0, 4).map((sub) => {
+                  const count = questions.filter(
+                    (q) => q.subjectId === sub.id && q.status === 'Approved'
+                  ).length;
+                  return (
+                    <div
+                      key={sub.id}
+                      className="p-3.5 flex items-center justify-between gap-4 interactive-row"
+                    >
+                      <div className="flex items-start gap-3">
+                        <BookOpen className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">
+                            {sub.code} · {sub.name}
+                          </p>
+                          <p className="text-xs font-semibold text-slate-600 mt-0.5 tabular-nums">
+                            {count} of {sub.minQuestionThreshold} approved questions ready ({sub.subjectType})
+                          </p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('question_bank')}
+                        className="text-xs font-bold text-blue-900 hover:underline whitespace-nowrap shrink-0"
+                      >
+                        Add questions
+                      </button>
                     </div>
+                  );
+                })}
+
+              {notifications.slice(0, 5).map((notif) => (
+                <div
+                  key={notif.id}
+                  className={`p-3.5 flex items-start justify-between gap-4 interactive-row ${
+                    !notif.isRead ? 'bg-blue-50/40' : ''
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <Bell
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        notif.isRead ? 'text-slate-400' : 'text-blue-900'
+                      }`}
+                    />
+                    <div>
+                      <p
+                        className={`text-sm ${
+                          notif.isRead ? 'text-slate-600 font-semibold' : 'text-slate-900 font-bold'
+                        }`}
+                      >
+                        {notif.title}
+                      </p>
+                      <p className="text-xs font-medium text-slate-600 mt-0.5">{notif.message}</p>
+                    </div>
+                  </div>
+                  {!notif.isRead && (
                     <button
                       type="button"
-                      onClick={() => onNavigate('question_bank')}
-                      className="text-xs font-medium text-blue-900 hover:underline whitespace-nowrap shrink-0"
+                      onClick={() => onMarkNotificationRead(notif.id)}
+                      className="text-xs font-bold text-blue-900 hover:underline whitespace-nowrap shrink-0"
                     >
-                      Add questions
+                      Mark read
                     </button>
-                  </div>
-                );
-              })}
-
-            {notifications.slice(0, 5).map((notif) => (
-              <div
-                key={notif.id}
-                className="py-3.5 flex items-start justify-between gap-4"
-              >
-                <div className="flex items-start gap-3">
-                  <Bell
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      notif.isRead ? 'text-slate-400' : 'text-blue-900'
-                    }`}
-                  />
-                  <div>
-                    <p
-                      className={`text-sm ${
-                        notif.isRead ? 'text-slate-600 font-normal' : 'text-slate-900 font-medium'
-                      }`}
-                    >
-                      {notif.title}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">{notif.message}</p>
-                  </div>
+                  )}
                 </div>
-                {!notif.isRead && (
-                  <button
-                    type="button"
-                    onClick={() => onMarkNotificationRead(notif.id)}
-                    className="text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0"
-                  >
-                    Mark read
-                  </button>
+              ))}
+
+              {pendingQuestions === 0 &&
+                pendingPapers === 0 &&
+                rejectedQuestions === 0 &&
+                rejectedPapers === 0 &&
+                lowThresholdSubjects.length === 0 &&
+                notifications.length === 0 && (
+                  <div className="py-8 text-center text-sm font-semibold text-slate-600">
+                    No pending actions right now. All queues for {activeDept.code} are clear.
+                  </div>
                 )}
-              </div>
-            ))}
-
-            {pendingQuestions === 0 &&
-              pendingPapers === 0 &&
-              rejectedQuestions === 0 &&
-              rejectedPapers === 0 &&
-              lowThresholdSubjects.length === 0 &&
-              notifications.length === 0 && (
-                <div className="py-8 text-center text-sm text-slate-500">
-                  No pending actions right now. All queues for {activeDept.code} are clear.
-                </div>
-              )}
+            </div>
           </div>
         </section>
 
         {/* Quick Educator Launchpad & Permissions */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-6 shadow-xs">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-bold text-slate-900">
               Quick shortcuts
             </h2>
             <div className="mt-4 space-y-2.5">
@@ -371,8 +387,8 @@ export function OverviewDashboard({
               {canGenerate && (
                 <ShortcutButton
                   icon={<FilePlus2 className="w-4 h-4 text-blue-900" />}
-                  title="Generate Set A / B / C paper"
-                  subtitle="Disjoint approved questions with Either/Or exam preview"
+                  title="Generate confidential paper"
+                  subtitle="Disjoint approved questions with QR verification & Either/Or preview"
                   onClick={() => onNavigate('generate_paper')}
                 />
               )}
@@ -392,6 +408,14 @@ export function OverviewDashboard({
                   onClick={() => onNavigate('academic_setup')}
                 />
               )}
+              {effectiveRole === 'admin' && onOpenStaffSettings && (
+                <ShortcutButton
+                  icon={<UserPlus className="w-4 h-4 text-blue-900" />}
+                  title="Create & manage faculty"
+                  subtitle="Add new faculty logins, assign subjects, or transfer inactive staff"
+                  onClick={onOpenStaffSettings}
+                />
+              )}
               {canHistory && (
                 <ShortcutButton
                   icon={<FileCheck2 className="w-4 h-4 text-blue-900" />}
@@ -404,12 +428,12 @@ export function OverviewDashboard({
           </div>
 
           <div className="pt-5 border-t border-slate-200">
-            <h3 className="text-xs font-semibold text-slate-900 mb-2.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-2.5">
               Active role permissions ({roleDef.shortLabel} · {activeDept.code})
             </h3>
             <ul className="space-y-1.5">
               {roleDef.permissions.map((p) => (
-                <li key={p} className="flex items-start gap-2 text-xs text-slate-600">
+                <li key={p} className="flex items-start gap-2 text-xs font-medium text-slate-700">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
                   <span>{p}</span>
                 </li>
@@ -426,18 +450,40 @@ function MetricCard({
   label,
   value,
   note,
+  tone = 'neutral',
 }: {
   label: string;
   value: number | string;
   note: string;
+  tone?: 'neutral' | 'highlight' | 'amber' | 'emerald';
 }) {
+  const surfaceClass =
+    tone === 'amber'
+      ? 'bg-amber-50/70 border-amber-300'
+      : tone === 'highlight'
+        ? 'bg-blue-50/60 border-blue-200'
+        : tone === 'emerald'
+          ? 'bg-emerald-50/60 border-emerald-200'
+          : 'bg-white border-slate-200';
+
+  const labelColor =
+    tone === 'amber'
+      ? 'text-amber-950'
+      : tone === 'highlight'
+        ? 'text-blue-950'
+        : tone === 'emerald'
+          ? 'text-emerald-950'
+          : 'text-slate-600';
+
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums font-display">
+    <div className={`border rounded-xl p-5 interactive-card ${surfaceClass}`}>
+      <p className={`text-xs font-bold uppercase tracking-wide ${labelColor}`}>
+        {label}
+      </p>
+      <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1.5 tabular-nums font-display">
         {value}
       </p>
-      <p className="text-xs text-slate-500 mt-1">{note}</p>
+      <p className="text-xs font-semibold text-slate-600 mt-1">{note}</p>
     </div>
   );
 }
@@ -457,16 +503,18 @@ function ShortcutButton({
     <button
       type="button"
       onClick={onClick}
-      className="w-full text-left p-3.5 border border-slate-200 rounded-lg hover:border-blue-900/40 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3"
+      className="group w-full text-left p-3.5 bg-white border border-slate-200 rounded-lg hover:border-blue-900/50 hover:bg-blue-50/40 interactive-card flex items-center justify-between gap-3"
     >
       <div className="flex items-start gap-3">
-        <div className="mt-0.5 shrink-0">{icon}</div>
+        <div className="mt-0.5 shrink-0 p-1.5 rounded-md bg-blue-50 border border-blue-100">
+          {icon}
+        </div>
         <div>
-          <p className="text-sm font-medium text-slate-900">{title}</p>
-          <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
+          <p className="text-sm font-bold text-slate-900">{title}</p>
+          <p className="text-xs font-medium text-slate-600 mt-0.5">{subtitle}</p>
         </div>
       </div>
-      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+      <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-blue-900 group-hover:translate-x-0.5 transition-transform shrink-0" />
     </button>
   );
 }

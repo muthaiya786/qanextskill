@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { AlertCircle, Building2, Plus, Search, Users } from 'lucide-react';
+import { AlertCircle, Building2, Plus, Search, UserPlus, Users } from 'lucide-react';
+import { generateDocId } from '../lib/firebase';
 import { buildSyllabusCode, validateSubjectCode } from '../lib/rbac';
 import type {
   CoCode,
@@ -8,6 +9,7 @@ import type {
   Subject,
   SubjectType,
   UserProfile,
+  UserRole,
 } from '../types/qapgs';
 
 interface AcademicSetupProps {
@@ -20,6 +22,10 @@ interface AcademicSetupProps {
     subject: Omit<Subject, 'createdAt' | 'updatedAt'>,
     isNew: boolean
   ) => Promise<void>;
+  onCreateStaffMember: (
+    newMember: Omit<UserProfile, 'createdAt' | 'updatedAt'>,
+    demoPassword: string
+  ) => Promise<void>;
 }
 
 const ALL_COS: CoCode[] = ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'];
@@ -31,6 +37,7 @@ export function AcademicSetup({
   staffList,
   onSaveDepartment,
   onSaveSubject,
+  onCreateStaffMember,
 }: AcademicSetupProps) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -58,7 +65,26 @@ export function AcademicSetup({
   const [subError, setSubError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Add faculty / staff modal
+  const [showStaffModal, setShowStaffModal] = useState(false);
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('demo123');
+  const [newStaffRole, setNewStaffRole] = useState<UserRole>('faculty');
+  const [newStaffDeptCode, setNewStaffDeptCode] = useState('IT');
+  const [newStaffDesignation, setNewStaffDesignation] = useState('Assistant Professor');
+  const [newStaffSubjectIds, setNewStaffSubjectIds] = useState<string[]>([]);
+  const [staffError, setStaffError] = useState<string | null>(null);
+
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(subjects[0]?.id || '');
+  const [quickReassignUid, setQuickReassignUid] = useState<string>('');
+
+  const activeStaffUidSet = new Set(
+    staffList.filter((st) => st.status === 'active' && st.role !== 'exam_cell').map((st) => st.uid)
+  );
+  const eligibleActiveStaff = staffList.filter(
+    (st) => st.status === 'active' && st.role !== 'exam_cell'
+  );
 
   const filteredSubjects = subjects.filter((s) => {
     if (deptFilter !== 'ALL' && s.deptCode !== deptFilter) return false;
@@ -195,6 +221,64 @@ export function AcademicSetup({
     await onSaveSubject({ ...sub, assignedFacultyIds: updatedIds }, false);
   }
 
+  function openCreateStaffModal(preselectedSub?: Subject | null) {
+    setStaffError(null);
+    setNewStaffName('');
+    setNewStaffEmail('');
+    setNewStaffPassword('demo123');
+    setNewStaffRole('faculty');
+    setNewStaffDeptCode(
+      preselectedSub && preselectedSub.deptCode !== 'LN'
+        ? preselectedSub.deptCode
+        : departments[0]?.code || 'IT'
+    );
+    setNewStaffDesignation('Assistant Professor');
+    setNewStaffSubjectIds(preselectedSub ? [preselectedSub.id] : []);
+    setShowStaffModal(true);
+  }
+
+  async function handleCreateStaffSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setStaffError(null);
+    if (newStaffName.trim().length < 2) {
+      setStaffError('Enter the full faculty or staff name.');
+      return;
+    }
+    if (!newStaffEmail.includes('@')) {
+      setStaffError('Enter a valid college email address (for example, anitha@hindustan.edu).');
+      return;
+    }
+    if (newStaffPassword.trim().length < 4) {
+      setStaffError('Password must be at least 4 characters.');
+      return;
+    }
+    const deptObj = departments.find((d) => d.code === newStaffDeptCode);
+    setSaving(true);
+    try {
+      await onCreateStaffMember(
+        {
+          uid: generateDocId('staff'),
+          displayName: newStaffName.trim(),
+          email: newStaffEmail.trim().toLowerCase(),
+          role: newStaffRole,
+          designation: newStaffDesignation.trim() || 'Faculty',
+          departmentCode: newStaffDeptCode,
+          department: deptObj?.name || newStaffDeptCode,
+          assignedSubjectIds: newStaffRole === 'exam_cell' ? [] : newStaffSubjectIds,
+          status: 'active',
+        },
+        newStaffPassword.trim()
+      );
+      setShowStaffModal(false);
+    } catch (err) {
+      setStaffError(
+        err instanceof Error ? err.message : 'Unable to create faculty account.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const livePreviewSyllabusCode = buildSyllabusCode(subCode || '24ITC401', subRegulation || 'R2024');
   const liveCodeValidation = validateSubjectCode(subCode, subDeptCode, subType, subSemester);
 
@@ -202,24 +286,32 @@ export function AcademicSetup({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-2xl font-extrabold text-slate-900">
             Academic setup
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm font-medium text-slate-600 mt-1">
             Manage departments, validated subject codes (YY+DEPT+TYPE+SEM+NN), syllabus codes, and faculty assignments.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => openCreateStaffModal(selectedSubject)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap"
+          >
+            <UserPlus className="w-4 h-4 text-blue-900" />
+            <span>Add faculty / staff</span>
+          </button>
           <button
             type="button"
             onClick={() => {
               setDeptError(null);
               setShowDeptModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap"
           >
-            <Building2 className="w-4 h-4" />
+            <Building2 className="w-4 h-4 text-blue-900" />
             <span>Add department</span>
           </button>
           <button
@@ -229,7 +321,7 @@ export function AcademicSetup({
               setSubCode(suggestCode(subDeptCode, subType, subSemester));
               setShowSubjectModal(true);
             }}
-            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 shadow-sm whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add subject</span>
@@ -238,13 +330,13 @@ export function AcademicSetup({
       </div>
 
       {/* Departments Strip */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900">
             Active departments ({departments.length})
           </h2>
-          <span className="text-xs text-slate-500">
-            LN subjects are shared across all departments; Core, Elective & Practical stay private.
+          <span className="text-xs font-semibold text-slate-600">
+            LN subjects are shared across all departments; Core, Elective &amp; Practical stay private.
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -253,19 +345,23 @@ export function AcademicSetup({
             return (
               <div
                 key={dept.code}
-                className="p-3.5 border border-slate-200 rounded-lg flex flex-col justify-between gap-2 bg-slate-50/50"
+                className={`p-3.5 border rounded-lg flex flex-col justify-between gap-2 interactive-card ${
+                  dept.isCommonLanguage
+                    ? 'bg-blue-50/70 border-blue-200'
+                    : 'bg-slate-50/70 border-slate-200'
+                }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-bold text-blue-900">
+                  <span className="font-mono text-xs font-extrabold text-blue-900">
                     {dept.code}
                   </span>
-                  <span className="text-xs font-mono text-slate-500 tabular-nums">
+                  <span className="text-xs font-mono font-bold text-slate-700 tabular-nums">
                     {count} sub
                   </span>
                 </div>
                 <div>
-                  <p className="text-sm font-medium text-slate-900">{dept.name}</p>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-sm font-bold text-slate-900">{dept.name}</p>
+                  <p className="text-xs font-semibold text-slate-600 mt-0.5">
                     {dept.isCommonLanguage ? 'Shared across all depts' : 'Department private'}
                   </p>
                 </div>
@@ -277,22 +373,22 @@ export function AcademicSetup({
 
       {/* Subject Directory & Faculty Assignment */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs">
           <div className="flex gap-2">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search code, syllabus code, or name..."
-                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+                className="w-full pl-9 pr-3 py-2 text-sm font-medium border border-slate-300 rounded-lg"
               />
             </div>
             <select
               value={deptFilter}
               onChange={(e) => setDeptFilter(e.target.value)}
-              className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white"
             >
               <option value="ALL">All depts</option>
               {departments.map((d) => (
@@ -303,42 +399,52 @@ export function AcademicSetup({
             </select>
           </div>
 
-          <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
+          <div className="divide-y divide-slate-200 max-h-[500px] overflow-y-auto">
             {filteredSubjects.map((sub) => {
               const active = selectedSubject?.id === sub.id;
+              const activeAssignedCount = sub.assignedFacultyIds.filter((uid) =>
+                activeStaffUidSet.has(uid)
+              ).length;
               return (
                 <button
                   key={sub.id}
                   type="button"
-                  onClick={() => setSelectedSubjectId(sub.id)}
+                  onClick={() => {
+                    setSelectedSubjectId(sub.id);
+                    setQuickReassignUid('');
+                  }}
                   className={`w-full text-left p-3 rounded-lg transition-colors ${
-                    active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    active
+                      ? 'bg-blue-50 border border-blue-200'
+                      : 'interactive-row border border-transparent'
                   }`}
                 >
                   <div className="flex items-center justify-between text-xs font-mono">
-                    <span className="font-semibold text-blue-900">
+                    <span className="font-bold text-blue-900">
                       {sub.code} · {sub.deptCode}
                     </span>
-                    <span className="text-slate-500">{sub.subjectType}</span>
+                    <span className={activeAssignedCount === 0 ? 'text-amber-800 font-bold' : 'text-slate-600 font-semibold'}>
+                      {activeAssignedCount === 0 ? 'Needs active staff' : sub.subjectType}
+                    </span>
                   </div>
-                  <p className="text-sm font-medium text-slate-900 mt-0.5">{sub.name}</p>
-                  <p className="text-xs font-mono text-slate-500 mt-0.5">{sub.syllabusCode}</p>
+                  <p className="text-sm font-bold text-slate-900 mt-0.5">{sub.name}</p>
+                  <p className="text-xs font-mono font-semibold text-slate-600 mt-0.5">{sub.syllabusCode}</p>
                 </button>
               );
             })}
           </div>
         </div>
 
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5 shadow-xs">
           {!selectedSubject ? (
-            <p className="text-sm text-slate-500 py-10 text-center">
+            <p className="text-sm font-semibold text-slate-600 py-10 text-center">
               Select a subject to inspect its code structure and assigned faculty.
             </p>
           ) : (
             <>
-              <div className="pb-4 border-b border-slate-200">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-500">
-                  <span className="font-semibold text-blue-900">{selectedSubject.code}</span>
+              <div className="p-4 highlight-blue rounded-xl">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono font-bold text-blue-950">
+                  <span>{selectedSubject.code}</span>
                   <span>·</span>
                   <span>{selectedSubject.syllabusCode}</span>
                   <span>·</span>
@@ -346,36 +452,99 @@ export function AcademicSetup({
                   <span>·</span>
                   <span>{selectedSubject.subjectType}</span>
                 </div>
-                <h2 className="text-xl font-bold text-slate-900 mt-1">
+                <h2 className="text-xl font-extrabold text-slate-900 mt-1">
                   {selectedSubject.name}
                 </h2>
-                <p className="text-xs text-slate-600 mt-1">
+                <p className="text-xs font-semibold text-slate-700 mt-1">
                   {selectedSubject.degree} ({selectedSubject.programme}) · Semester {selectedSubject.semester} · {selectedSubject.credits} Credits · {selectedSubject.isCommonLanguage ? 'Shared across all departments' : `Private to ${selectedSubject.deptCode}`}
                 </p>
               </div>
 
               <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                  <Users className="w-4 h-4 text-blue-900" />
-                  <span>Assigned faculty & reviewers</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                    <Users className="w-4 h-4 text-blue-900" />
+                    <span>Assigned faculty &amp; reviewers</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openCreateStaffModal(selectedSubject)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-blue-900 hover:underline"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>+ Create new faculty</span>
+                  </button>
                 </div>
+
+                {selectedSubject.assignedFacultyIds.filter((uid) =>
+                  activeStaffUidSet.has(uid)
+                ).length === 0 && (
+                  <div className="p-4 highlight-amber rounded-lg space-y-2.5">
+                    <p className="text-xs text-amber-950 font-bold">
+                      This subject has no active faculty assigned. Reassign it to an active staff member so question authoring and paper generation stay covered.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={quickReassignUid}
+                        onChange={(e) => setQuickReassignUid(e.target.value)}
+                        className="px-3 py-1.5 text-xs border border-amber-300 rounded-lg bg-white"
+                      >
+                        <option value="">Choose active staff member...</option>
+                        {eligibleActiveStaff.map((st) => (
+                          <option key={st.uid} value={st.uid}>
+                            {st.displayName} ({st.departmentCode} · {st.role.toUpperCase()})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!quickReassignUid}
+                        onClick={async () => {
+                          if (!quickReassignUid) return;
+                          const cleanIds = selectedSubject.assignedFacultyIds.filter(
+                            (uid) => activeStaffUidSet.has(uid)
+                          );
+                          await onSaveSubject(
+                            {
+                              ...selectedSubject,
+                              assignedFacultyIds: Array.from(
+                                new Set([...cleanIds, quickReassignUid])
+                              ),
+                            },
+                            false
+                          );
+                          setQuickReassignUid('');
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        Reassign to active staff
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-2">
                   {staffList
                     .filter((st) => st.role !== 'exam_cell')
                     .map((st) => {
                       const assigned = selectedSubject.assignedFacultyIds.includes(st.uid);
+                      const isInactive = st.status !== 'active';
                       return (
                         <button
                           key={st.uid}
                           type="button"
                           onClick={() => handleAssignToggle(selectedSubject, st.uid)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                          className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
                             assigned
-                              ? 'bg-blue-900 text-white border-blue-900'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              ? isInactive
+                                ? 'bg-amber-100 text-amber-950 border-amber-400'
+                                : 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                              : isInactive
+                                ? 'bg-slate-50 text-slate-400 border-slate-200'
+                                : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
                           }`}
                         >
-                          {st.displayName} ({st.role.toUpperCase()})
+                          {st.displayName} ({st.role.toUpperCase()}){isInactive ? ' · Inactive' : ''}
                         </button>
                       );
                     })}
@@ -699,6 +868,179 @@ export function AcademicSetup({
                   className="px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-60"
                 >
                   {saving ? 'Creating...' : 'Create subject & pattern'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Faculty / Staff Modal */}
+      {showStaffModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 my-8">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Create faculty / staff account
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Created staff can sign in immediately from the Home login page using their email and password.
+              </p>
+            </div>
+
+            {staffError && (
+              <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{staffError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateStaffSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Full name
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={newStaffName}
+                    onChange={(e) => setNewStaffName(e.target.value)}
+                    placeholder="e.g. Prof. S. Divya"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    College email
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    value={newStaffEmail}
+                    onChange={(e) => setNewStaffEmail(e.target.value)}
+                    placeholder="divya@hindustan.edu"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Role
+                  </label>
+                  <select
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value as UserRole)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value="faculty">Faculty</option>
+                    <option value="hod">HOD / Reviewer</option>
+                    <option value="admin">Admin</option>
+                    <option value="exam_cell">Exam Cell</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Department
+                  </label>
+                  <select
+                    value={newStaffDeptCode}
+                    onChange={(e) => setNewStaffDeptCode(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {departments.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.code} — {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Login password
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={newStaffPassword}
+                    onChange={(e) => setNewStaffPassword(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Designation
+                </label>
+                <input
+                  type="text"
+                  value={newStaffDesignation}
+                  onChange={(e) => setNewStaffDesignation(e.target.value)}
+                  placeholder="Assistant Professor"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              {newStaffRole !== 'exam_cell' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Assign subjects ({newStaffSubjectIds.length} selected)
+                  </label>
+                  <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                    {subjects
+                      .filter(
+                        (s) =>
+                          s.deptCode === newStaffDeptCode ||
+                          s.deptCode === 'LN' ||
+                          newStaffRole === 'admin'
+                      )
+                      .map((sub) => {
+                        const checked = newStaffSubjectIds.includes(sub.id);
+                        return (
+                          <label
+                            key={sub.id}
+                            className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setNewStaffSubjectIds((prev) =>
+                                  checked
+                                    ? prev.filter((id) => id !== sub.id)
+                                    : [...prev, sub.id]
+                                )
+                              }
+                            />
+                            <span className="font-mono font-semibold text-blue-900">
+                              {sub.code}
+                            </span>
+                            <span className="text-slate-700 truncate">{sub.name}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowStaffModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-60"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{saving ? 'Creating...' : 'Create faculty account'}</span>
                 </button>
               </div>
             </form>

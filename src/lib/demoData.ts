@@ -99,6 +99,7 @@ export interface DemoStoreState {
   departments: Department[];
   permissionMatrix: PermissionMatrix;
   staffList: UserProfile[];
+  staffCredentials?: Record<string, string>;
   subjects: Subject[];
   questions: Question[];
   blueprints: Blueprint[];
@@ -113,16 +114,394 @@ export function authenticateDemoCredential(
   identifier: string,
   password: string
 ): DemoAccount | null {
+  return authenticateDemoCredentialDetailed(identifier, password).account;
+}
+
+export function authenticateDemoCredentialDetailed(
+  identifier: string,
+  password: string
+): { account: DemoAccount | null; error?: string } {
   const cleanId = identifier.trim().toLowerCase();
   const cleanPwd = password.trim();
-  return (
-    DEMO_ACCOUNTS.find(
-      (acc) =>
-        (acc.email.toLowerCase() === cleanId ||
-          acc.username.toLowerCase() === cleanId) &&
-        acc.password === cleanPwd
-    ) || null
+
+  // Check persisted demo store first (includes Admin-added staff + role/dept/status edits)
+  const store = loadDemoState();
+  const matchedStaff = store.staffList.find(
+    (s) =>
+      s.email.toLowerCase() === cleanId ||
+      s.email.split('@')[0].toLowerCase() === cleanId
   );
+  if (matchedStaff) {
+    const seedAcc = DEMO_ACCOUNTS.find((a) => a.uid === matchedStaff.uid);
+    const expectedPwd =
+      store.staffCredentials?.[matchedStaff.uid] ?? seedAcc?.password ?? 'demo123';
+    if (expectedPwd === cleanPwd) {
+      if (matchedStaff.status !== 'active') {
+        return {
+          account: null,
+          error: 'This staff account is currently inactive. Ask your Admin to reactivate access.',
+        };
+      }
+      return {
+        account: {
+          uid: matchedStaff.uid,
+          email: matchedStaff.email,
+          username: matchedStaff.email.split('@')[0],
+          password: expectedPwd,
+          displayName: matchedStaff.displayName,
+          role: matchedStaff.role,
+          departmentCode: matchedStaff.departmentCode,
+          department: matchedStaff.department,
+          designation: matchedStaff.designation || 'Faculty',
+          assignedSubjectIds: matchedStaff.assignedSubjectIds,
+        },
+      };
+    }
+    return { account: null };
+  }
+
+  const seedMatch = DEMO_ACCOUNTS.find(
+    (acc) =>
+      (acc.email.toLowerCase() === cleanId ||
+        acc.username.toLowerCase() === cleanId) &&
+      acc.password === cleanPwd
+  );
+  return { account: seedMatch || null };
+}
+
+export type PatternPresetKey =
+  | 'core_75'
+  | 'diagram_75'
+  | 'math_75'
+  | 'language_60'
+  | 'commerce_75'
+  | 'elective_60'
+  | 'practical_50'
+  | 'internal_50';
+
+export const PATTERN_PRESETS: Array<{
+  key: PatternPresetKey;
+  label: string;
+  description: string;
+  examType: Blueprint['examType'];
+  maxMarks: number;
+  duration: string;
+  sections: BlueprintSectionRule[];
+}> = [
+  {
+    key: 'core_75',
+    label: 'IT / CS Core Theory (75M)',
+    description: '10×2M Short + 5 Either/Or×5M Paragraph + 3 of 5×10M Essay',
+    examType: 'Semester Exam',
+    maxMarks: 75,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Short Answer Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Paragraph Questions (5 Either / Or Pairs)',
+        questionType: 'Paragraph',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Essay Questions (Any 3 of 5)',
+        questionType: 'Essay',
+        questionsToSet: 5,
+        questionsToAnswer: 3,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'diagram_75',
+    label: 'Diagram & Architecture Core (75M)',
+    description: '10×2M Short + 5 Either/Or×5M Diagram-Based + 3 of 5×10M Case/Essay',
+    examType: 'Semester Exam',
+    maxMarks: 75,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Concept & Definition Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Diagram & Architecture Analysis (5 Either / Or Pairs)',
+        questionType: 'DiagramBased',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Design & Long Essay Questions (Any 3 of 5)',
+        questionType: 'Essay',
+        questionsToSet: 5,
+        questionsToAnswer: 3,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'math_75',
+    label: 'Mathematics Proofs & Numericals (75M)',
+    description: '10×2M Short + 5 Either/Or×5M Proof/Derivation + 3 of 5×10M Problems',
+    examType: 'Semester Exam',
+    maxMarks: 75,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Short Concept & Formulae Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Theorems, Proofs & Derivations (5 Either / Or Pairs)',
+        questionType: 'ProofDerivation',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Analytical Numerical Problems (Any 3 of 5)',
+        questionType: 'Problem',
+        questionsToSet: 5,
+        questionsToAnswer: 3,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'language_60',
+    label: 'English / Language Comprehension (60M)',
+    description: '10×1M MCQ + Any 5 of 8×2M Short + Any 4 of 6×5M Comprehension + Any 2 of 4×10M Essay',
+    examType: 'Semester Exam',
+    maxMarks: 60,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Objective Grammar & Vocabulary (Answer All)',
+        questionType: 'MCQ',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 1,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Short Answer Questions (Any 5 of 8)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 8,
+        questionsToAnswer: 5,
+        marksEach: 2,
+        choiceMode: 'Any N of M',
+      },
+      {
+        part: 'C',
+        label: 'Comprehension, Annotation & Composition (Any 4 of 6)',
+        questionType: 'Comprehension',
+        questionsToSet: 6,
+        questionsToAnswer: 4,
+        marksEach: 5,
+        choiceMode: 'Any N of M',
+      },
+      {
+        part: 'D',
+        label: 'Essay & Critical Appreciation (Any 2 of 4)',
+        questionType: 'Essay',
+        questionsToSet: 4,
+        questionsToAnswer: 2,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'commerce_75',
+    label: 'Commerce Accounts & Case Study (75M)',
+    description: '10×2M Short + 5 Either/Or×5M Problems + 3 of 5×10M Case Study',
+    examType: 'Semester Exam',
+    maxMarks: 75,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Theory & Accounting Principles (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Applied Ledger & Costing Problems (5 Either / Or Pairs)',
+        questionType: 'Problem',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Final Accounts & Business Case Studies (Any 3 of 5)',
+        questionType: 'CaseStudy',
+        questionsToSet: 5,
+        questionsToAnswer: 3,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'elective_60',
+    label: 'Elective Theory (60M)',
+    description: '10×1M MCQ + 10×2M Short + Any 3 of 5×10M Essay',
+    examType: 'Semester Exam',
+    maxMarks: 60,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Multiple Choice Questions (Answer All)',
+        questionType: 'MCQ',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 1,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Short Answer Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 10,
+        questionsToAnswer: 10,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'C',
+        label: 'Essay Questions (Any 3 of 5)',
+        questionType: 'Essay',
+        questionsToSet: 5,
+        questionsToAnswer: 3,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'practical_50',
+    label: 'Practical / Lab Examination (50M)',
+    description: 'Any 2 of 3 × 25M Lab Problems',
+    examType: 'Semester Exam',
+    maxMarks: 50,
+    duration: '3 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Practical Lab Problems (Any 2 of 3)',
+        questionType: 'Problem',
+        questionsToSet: 3,
+        questionsToAnswer: 2,
+        marksEach: 25,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+  {
+    key: 'internal_50',
+    label: 'Internal Assessment / CIA (50M)',
+    description: '5×2M Short + 4 Either/Or×5M Paragraph + Any 2 of 3×10M Essay',
+    examType: 'Internal I',
+    maxMarks: 50,
+    duration: '2 Hours',
+    sections: [
+      {
+        part: 'A',
+        label: 'Short Answer Questions (Answer All)',
+        questionType: 'ShortAnswer',
+        questionsToSet: 5,
+        questionsToAnswer: 5,
+        marksEach: 2,
+        choiceMode: 'Answer All',
+      },
+      {
+        part: 'B',
+        label: 'Analytical Questions (4 Either / Or Pairs)',
+        questionType: 'Paragraph',
+        questionsToSet: 4,
+        questionsToAnswer: 4,
+        marksEach: 5,
+        choiceMode: 'Either / Or',
+      },
+      {
+        part: 'C',
+        label: 'Long Answer Questions (Any 2 of 3)',
+        questionType: 'Essay',
+        questionsToSet: 3,
+        questionsToAnswer: 2,
+        marksEach: 10,
+        choiceMode: 'Any N of M',
+      },
+    ],
+  },
+];
+
+export function buildPresetPatternForSubject(
+  presetKey: PatternPresetKey,
+  subject: Pick<Subject, 'id' | 'code' | 'name' | 'deptCode' | 'programme' | 'subjectType'>,
+  creatorUid: string,
+  creatorName: string,
+  idOverride?: string
+): Blueprint {
+  const preset =
+    PATTERN_PRESETS.find((p) => p.key === presetKey) || PATTERN_PRESETS[0];
+  return {
+    id: idOverride || `bp_${subject.code.toLowerCase()}`,
+    name: `${subject.code} — ${preset.label}`,
+    deptCode: subject.deptCode,
+    programme: subject.programme,
+    subjectId: subject.id,
+    subjectCode: subject.code,
+    subjectType: subject.subjectType,
+    examType: preset.examType,
+    maxMarks: preset.maxMarks,
+    duration: preset.duration,
+    sections: structuredClone(preset.sections),
+    difficultyMix: { easy: 30, medium: 50, hard: 20 },
+    createdBy: creatorUid,
+    createdByName: creatorName,
+  };
 }
 
 export function buildDefaultPatternForSubject(
@@ -130,152 +509,19 @@ export function buildDefaultPatternForSubject(
   creatorUid: string,
   creatorName: string
 ): Blueprint {
-  const rulesMap: Record<
-    SubjectType,
-    { maxMarks: number; sections: BlueprintSectionRule[]; duration: string }
-  > = {
-    Core: {
-      maxMarks: 75,
-      duration: '3 Hours',
-      sections: [
-        {
-          part: 'A',
-          label: 'Short Answer Questions (Answer All)',
-          questionType: 'ShortAnswer',
-          questionsToSet: 10,
-          questionsToAnswer: 10,
-          marksEach: 2,
-          choiceMode: 'Answer All',
-        },
-        {
-          part: 'B',
-          label: 'Paragraph Questions (5 Either / Or Pairs)',
-          questionType: 'Paragraph',
-          questionsToSet: 5,
-          questionsToAnswer: 5,
-          marksEach: 5,
-          choiceMode: 'Either / Or',
-        },
-        {
-          part: 'C',
-          label: 'Essay Questions (Any 3 of 5)',
-          questionType: 'Essay',
-          questionsToSet: 5,
-          questionsToAnswer: 3,
-          marksEach: 10,
-          choiceMode: 'Any N of M',
-        },
-      ],
-    },
-    Elective: {
-      maxMarks: 60,
-      duration: '3 Hours',
-      sections: [
-        {
-          part: 'A',
-          label: 'Multiple Choice Questions (Answer All)',
-          questionType: 'MCQ',
-          questionsToSet: 10,
-          questionsToAnswer: 10,
-          marksEach: 1,
-          choiceMode: 'Answer All',
-        },
-        {
-          part: 'B',
-          label: 'Short Answer Questions (Answer All)',
-          questionType: 'ShortAnswer',
-          questionsToSet: 10,
-          questionsToAnswer: 10,
-          marksEach: 2,
-          choiceMode: 'Answer All',
-        },
-        {
-          part: 'C',
-          label: 'Essay Questions (Any 3 of 5)',
-          questionType: 'Essay',
-          questionsToSet: 5,
-          questionsToAnswer: 3,
-          marksEach: 10,
-          choiceMode: 'Any N of M',
-        },
-      ],
-    },
-    Language: {
-      maxMarks: 60,
-      duration: '3 Hours',
-      sections: [
-        {
-          part: 'A',
-          label: 'Objective / MCQ (Answer All)',
-          questionType: 'MCQ',
-          questionsToSet: 10,
-          questionsToAnswer: 10,
-          marksEach: 1,
-          choiceMode: 'Answer All',
-        },
-        {
-          part: 'B',
-          label: 'Short Answer Questions (Any 5 of 8)',
-          questionType: 'ShortAnswer',
-          questionsToSet: 8,
-          questionsToAnswer: 5,
-          marksEach: 2,
-          choiceMode: 'Any N of M',
-        },
-        {
-          part: 'C',
-          label: 'Paragraph Questions (Any 4 of 6)',
-          questionType: 'Paragraph',
-          questionsToSet: 6,
-          questionsToAnswer: 4,
-          marksEach: 5,
-          choiceMode: 'Any N of M',
-        },
-        {
-          part: 'D',
-          label: 'Essay Questions (Any 2 of 4)',
-          questionType: 'Essay',
-          questionsToSet: 4,
-          questionsToAnswer: 2,
-          marksEach: 10,
-          choiceMode: 'Any N of M',
-        },
-      ],
-    },
-    Practical: {
-      maxMarks: 50,
-      duration: '3 Hours',
-      sections: [
-        {
-          part: 'A',
-          label: 'Practical Lab Problems (Any 2 of 3)',
-          questionType: 'Problem',
-          questionsToSet: 3,
-          questionsToAnswer: 2,
-          marksEach: 25,
-          choiceMode: 'Any N of M',
-        },
-      ],
-    },
-  };
-
-  const cfg = rulesMap[subject.subjectType];
-  return {
-    id: `bp_${subject.code.toLowerCase()}`,
-    name: `${subject.code} ${subject.subjectType} Pattern (${cfg.maxMarks}M)`,
-    deptCode: subject.deptCode,
-    programme: subject.programme,
-    subjectId: subject.id,
-    subjectCode: subject.code,
-    subjectType: subject.subjectType,
-    examType: 'Semester Exam',
-    maxMarks: cfg.maxMarks,
-    duration: cfg.duration,
-    sections: cfg.sections,
-    difficultyMix: { easy: 30, medium: 50, hard: 20 },
-    createdBy: creatorUid,
-    createdByName: creatorName,
-  };
+  let presetKey: PatternPresetKey = 'core_75';
+  if (subject.subjectType === 'Practical') {
+    presetKey = 'practical_50';
+  } else if (subject.subjectType === 'Language' || subject.deptCode === 'LN') {
+    presetKey = 'language_60';
+  } else if (subject.subjectType === 'Elective') {
+    presetKey = 'elective_60';
+  } else if (subject.deptCode === 'MA') {
+    presetKey = 'math_75';
+  } else if (subject.deptCode === 'CM') {
+    presetKey = 'commerce_75';
+  }
+  return buildPresetPatternForSubject(presetKey, subject, creatorUid, creatorName);
 }
 
 interface RawSubjectSeed {
@@ -764,9 +1010,25 @@ export function createInitialDemoState(): DemoStoreState {
     })),
   }));
 
-  const blueprints: Blueprint[] = subjects.map((sub) =>
-    buildDefaultPatternForSubject(sub, 'demo_admin_1', 'Dr. M. Karthikeyan')
-  );
+  const blueprints: Blueprint[] = [
+    ...subjects.map((sub) =>
+      buildDefaultPatternForSubject(sub, 'demo_admin_1', 'Dr. M. Karthikeyan')
+    ),
+    buildPresetPatternForSubject(
+      'internal_50',
+      subjects[0],
+      'demo_admin_1',
+      'Dr. M. Karthikeyan',
+      'bp_24itc301_cia1'
+    ),
+    buildPresetPatternForSubject(
+      'diagram_75',
+      subjects[1],
+      'demo_admin_1',
+      'Dr. M. Karthikeyan',
+      'bp_24itc302_diagram'
+    ),
+  ];
 
   const subByCode = Object.fromEntries(subjects.map((s) => [s.code, s]));
   const dsa = subByCode['24ITC301'];
@@ -1031,13 +1293,26 @@ export function createInitialDemoState(): DemoStoreState {
         mcqOptions: ['विद् + आलय', 'विद्या + आलय', 'विद्य + आलय', 'विद्या + लय'],
         correctOption: 'विद्या + आलय',
       }),
+    makeQ('q_24itc302_diag1', dbms, 1, 'ER Diagram Cardinality', 'DiagramBased', 5, 'Medium', 'Analyze', 'CO1',
+      'Draw an Entity-Relationship (ER) diagram for a College Course Registration system showing weak entities, composite attributes, and M:N enrollment cardinality.',
+      'Student and Course form an M:N Enrolls relationship with semester/grade attributes; Classroom or ExamSlot can be modeled with total participation and primary keys underlined.',
+      [{ point: 'Entities & attributes with keys', marks: 2 }, { point: 'Cardinality & participation notation', marks: 3 }]),
+    makeQ('q_24mac101_proof1', calc, 2, 'Lagrange Mean Value Theorem', 'ProofDerivation', 5, 'Medium', 'Evaluate', 'CO2',
+      'State and prove Lagrange’s Mean Value Theorem for a function f(x) continuous on [a, b] and differentiable on (a, b).',
+      'Construct auxiliary function g(x) = f(x) - kx with g(a) = g(b), apply Rolle’s theorem on [a, b] to obtain c ∈ (a, b) with f′(c) = (f(b) - f(a)) / (b - a).',
+      [{ point: 'Statement & continuity conditions', marks: 2 }, { point: 'Auxiliary function & Rolle proof', marks: 3 }],
+      { equationLatex: 'f′(c) = [f(b) - f(a)] / (b - a), c ∈ (a, b)' }),
+    makeQ('q_24lna102_comp1', eng, 1, 'Reading Comprehension & Inference', 'Comprehension', 5, 'Medium', 'Analyze', 'CO1',
+      'Read an academic passage on digital literacy and answer: (a) Identify the central thesis, (b) Explain two supporting arguments, (c) Supply an appropriate title.',
+      'Award marks for accurate thesis extraction in own words, two concise textual inferences, and a relevant formal title.',
+      [{ point: 'Central thesis', marks: 2 }, { point: 'Two supporting arguments', marks: 2 }, { point: 'Suitable title', marks: 1 }]),
   ];
 
-  // Build 1 Approved paper and 1 Submitted paper in IT
+  // Build 1 Approved paper in IT using blind confidential Paper Code (no Set A/B/C shown)
   const papers: Paper[] = [
     {
       id: 'paper_24itc301_approved',
-      title: '24ITC301 Data Structures — Semester Exam (Set A)',
+      title: '24ITC301 Data Structures — Semester Exam (HC-301A-7K9M)',
       blueprintId: 'bp_24itc301',
       deptCode: 'IT',
       subjectId: dsa.id,
@@ -1054,6 +1329,8 @@ export function createInitialDemoState(): DemoStoreState {
       duration: '3 Hours',
       maxMarks: 75,
       setCode: 'Set A',
+      paperCode: 'HC-301A-7K9M',
+      qrPayload: 'HINDUSTAN-QAPGS|CODE:HC-301A-7K9M|SUB:24ITC301|EXAM:Semester Exam|SESS:April / May 2026|VER:v1',
       instructions: [
         'Answer ALL questions in Part A (10 × 2 = 20 Marks).',
         'Answer ONE question from each Either/Or pair in Part B (5 × 5 = 25 Marks).',
@@ -1171,7 +1448,7 @@ export function createInitialDemoState(): DemoStoreState {
       deptCode: 'IT',
       entityType: 'paper',
       entityId: 'paper_24itc301_approved',
-      entityTitle: '24ITC301 Data Structures — Semester Exam (Set A)',
+      entityTitle: '24ITC301 Data Structures — Semester Exam (HC-301A-7K9M)',
       action: 'Paper Approved',
       remarks: 'Full 75-mark Core blueprint verified across Units 1–5.',
       actorUid: 'demo_hod_1',
@@ -1198,7 +1475,7 @@ export function createInitialDemoState(): DemoStoreState {
       deptCode: 'IT',
       recipientUid: '',
       targetRole: 'exam_cell',
-      title: 'Approved paper ready: 24ITC301 (Set A)',
+      title: 'Approved paper ready: 24ITC301 (HC-301A-7K9M)',
       message: '75M Core Semester Exam approved by IT HOD and ready for printing.',
       category: 'approval',
       relatedId: 'paper_24itc301_approved',
@@ -1218,10 +1495,16 @@ export function createInitialDemoState(): DemoStoreState {
     },
   ];
 
+  const staffCredentials: Record<string, string> = {};
+  for (const acc of DEMO_ACCOUNTS) {
+    staffCredentials[acc.uid] = acc.password;
+  }
+
   return {
     departments: DEPARTMENTS,
     permissionMatrix: DEFAULT_PERMISSION_MATRIX,
     staffList,
+    staffCredentials,
     subjects,
     questions,
     blueprints,
