@@ -1,0 +1,6 @@
+{
+  "name": "Hindustan IT — QAPGS",
+  "description": "AI-powered academic Question & Answer Paper Generation System for the Department of Information Technology, Hindustan College.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

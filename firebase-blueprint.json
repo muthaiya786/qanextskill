@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Staff account and role profile for Hindustan College IT Department QAPGS.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "hod", "faculty", "exam_cell"] },
+        "designation": { "type": "string", "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 100 },
+        "assignedSubjectIds": { "type": "array", "description": "Max 20 assigned subject IDs" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "department", "assignedSubjectIds", "status", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic subject, syllabus units, and Course Outcomes (CO1-CO5) for IT UG/PG programmes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "programme": { "type": "string", "enum": ["UG", "PG"] },
+        "degree": { "type": "string", "maxLength": 60 },
+        "semester": { "type": "integer" },
+        "regulation": { "type": "string", "maxLength": 30 },
+        "credits": { "type": "integer" },
+        "subjectType": { "type": "string", "enum": ["Theory", "Practical"] },
+        "academicYear": { "type": "string", "maxLength": 20 },
+        "assignedFacultyIds": { "type": "array", "description": "Max 15 faculty UIDs" },
+        "syllabusLocked": { "type": "boolean" },
+        "courseOutcomes": { "type": "array", "description": "Max 8 CO definitions" },
+        "units": { "type": "array", "description": "Max 8 syllabus units" },
+        "minQuestionThreshold": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "programme", "degree", "semester", "regulation", "credits", "subjectType", "academicYear", "assignedFacultyIds", "syllabusLocked", "courseOutcomes", "units", "minQuestionThreshold", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Subject-wise question bank entry paired with model answer and mark split.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "unitNo": { "type": "integer" },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "questionType": { "type": "string", "enum": ["MCQ", "FillBlanks", "TrueFalse", "MatchFollowing", "ShortAnswer", "Paragraph", "Essay", "CaseStudy"] },
+        "questionText": { "type": "string", "minLength": 5, "maxLength": 4000 },
+        "mcqOptions": { "type": "array", "description": "Optional max 4 MCQ options" },
+        "correctOption": { "type": "string", "maxLength": 200 },
+        "marks": { "type": "integer" },
+        "difficulty": { "type": "string", "enum": ["Easy", "Medium", "Hard"] },
+        "bloomLevel": { "type": "string", "enum": ["Remember", "Understand", "Apply", "Analyze", "Evaluate", "Create"] },
+        "coCode": { "type": "string", "enum": ["CO1", "CO2", "CO3", "CO4", "CO5"] },
+        "eitherOrPairCode": { "type": "string", "maxLength": 40 },
+        "modelAnswer": { "type": "string", "maxLength": 6000 },
+        "markSplit": { "type": "array", "description": "Max 10 key points with marks" },
+        "alternativeAnswers": { "type": "string", "maxLength": 1500 },
+        "reference": { "type": "string", "maxLength": 300 },
+        "equationLatex": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Approved", "Rejected"] },
+        "reviewRemarks": { "type": "string", "maxLength": 1000 },
+        "usageCount": { "type": "integer" },
+        "lastUsedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subjectId", "subjectCode", "unitNo", "topic", "questionType", "questionText", "marks", "difficulty", "bloomLevel", "coCode", "modelAnswer", "markSplit", "status", "usageCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Blueprint": {
+      "title": "Blueprint",
+      "description": "Exam pattern and distribution blueprint.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "programme": { "type": "string", "enum": ["UG", "PG"] },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "examType": { "type": "string", "enum": ["Internal I", "Internal II", "Model Exam", "Semester Exam"] },
+        "maxMarks": { "type": "integer" },
+        "duration": { "type": "string", "maxLength": 60 },
+        "sections": { "type": "array", "description": "Max 6 sections" },
+        "difficultyMix": { "type": "object" },
+        "unitDistribution": { "type": "array", "description": "Max 8 unit rules" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "programme", "subjectId", "examType", "maxMarks", "duration", "sections", "difficultyMix", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Paper": {
+      "title": "Paper",
+      "description": "Generated question paper and matching answer key with approval workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "blueprintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "maxLength": 20 },
+        "subjectName": { "type": "string", "maxLength": 160 },
+        "programme": { "type": "string", "enum": ["UG", "PG"] },
+        "degree": { "type": "string", "maxLength": 60 },
+        "semester": { "type": "integer" },
+        "regulation": { "type": "string", "maxLength": 30 },
+        "academicYear": { "type": "string", "maxLength": 20 },
+        "examType": { "type": "string", "enum": ["Internal I", "Internal II", "Model Exam", "Semester Exam"] },
+        "examMonthYear": { "type": "string", "maxLength": 40 },
+        "duration": { "type": "string", "maxLength": 60 },
+        "maxMarks": { "type": "integer" },
+        "setCode": { "type": "string", "enum": ["Set A", "Set B", "Set C"] },
+        "instructions": { "type": "array", "description": "Max 10 instructions" },
+        "generationMode": { "type": "string", "enum": ["Automatic", "Semi-Automatic", "Manual"] },
+        "sections": { "type": "array", "description": "Max 6 sections with snapshot questions" },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Under Review", "Approved", "Rejected", "Finalized", "Printed"] },
+        "reviewRemarks": { "type": "string", "maxLength": 1000 },
+        "version": { "type": "integer" },
+        "watermarkText": { "type": "string", "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "printedBy": { "type": "string", "maxLength": 128 },
+        "downloadCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "blueprintId", "subjectId", "subjectCode", "subjectName", "programme", "degree", "semester", "regulation", "academicYear", "examType", "examMonthYear", "duration", "maxMarks", "setCode", "instructions", "generationMode", "sections", "status", "version", "downloadCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable approval and action audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["paper", "question", "subject", "user"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityTitle": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 80 },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["admin", "hod", "faculty", "exam_cell"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityType", "entityId", "entityTitle", "action", "remarks", "actorUid", "actorName", "actorRole", "timestamp"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Role-targeted or user-targeted workflow notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "enum": ["all", "admin", "hod", "faculty", "exam_cell"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string", "enum": ["review", "approval", "rejection", "threshold", "announcement"] },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "isRead": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "targetRole", "title", "message", "category", "isRead", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and RBAC role assignments."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "IT Department subjects, syllabus units, and Course Outcomes."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Question bank entries with model answers and marking schemes."
+    },
+    "/blueprints/{blueprintId}": {
+      "schema": { "$ref": "#/entities/Blueprint" },
+      "description": "Reusable exam blueprints and mark distribution templates."
+    },
+    "/papers/{paperId}": {
+      "schema": { "$ref": "#/entities/Paper" },
+      "description": "Generated question papers and approval workflow records."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for approvals, edits, and downloads."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Dashboard workflow notifications."
+    }
+  }
+}

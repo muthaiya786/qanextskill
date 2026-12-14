@@ -1,0 +1,556 @@
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  FileText,
+  Lock,
+  Printer,
+  Search,
+  Send,
+  XCircle,
+} from 'lucide-react';
+import { exportPaperToDocx } from '../lib/exportDocx';
+import type {
+  AuditLog,
+  Paper,
+  PaperStatus,
+  UserProfile,
+  UserRole,
+} from '../types/qapgs';
+
+interface ReviewAndPapersProps {
+  profile: UserProfile;
+  effectiveRole: UserRole;
+  papers: Paper[];
+  auditLogs: AuditLog[];
+  onReviewPaper: (
+    paper: Paper,
+    decision: 'Approved' | 'Rejected' | 'Finalized' | 'Printed' | 'Submitted',
+    remarks: string
+  ) => Promise<void>;
+  onTrackDownload: (paper: Paper, formatLabel: string) => Promise<void>;
+  onClonePaper: (paper: Paper) => Promise<void>;
+}
+
+export function ReviewAndPapers({
+  profile,
+  effectiveRole,
+  papers,
+  auditLogs,
+  onReviewPaper,
+  onTrackDownload,
+  onClonePaper,
+}: ReviewAndPapersProps) {
+  const isReviewer = effectiveRole === 'admin' || effectiveRole === 'hod';
+  const isExamCell = effectiveRole === 'exam_cell';
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [selectedPaperId, setSelectedPaperId] = useState<string>(
+    papers[0]?.id || ''
+  );
+  const [viewMode, setViewMode] = useState<'paper' | 'answer_key' | 'combined'>(
+    'paper'
+  );
+  const [showWatermark, setShowWatermark] = useState(true);
+  const [remarks, setRemarks] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  const visiblePapers = papers.filter((p) => {
+    if (
+      isExamCell &&
+      p.status !== 'Approved' &&
+      p.status !== 'Finalized' &&
+      p.status !== 'Printed'
+    ) {
+      return false;
+    }
+    if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
+    if (
+      search.trim() &&
+      !p.title.toLowerCase().includes(search.toLowerCase()) &&
+      !p.subjectCode.toLowerCase().includes(search.toLowerCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const selectedPaper =
+    visiblePapers.find((p) => p.id === selectedPaperId) ||
+    visiblePapers[0] ||
+    null;
+
+  const paperLogs = selectedPaper
+    ? auditLogs.filter((l) => l.entityId === selectedPaper.id)
+    : [];
+
+  async function handleDocxExport(mode: 'question_paper' | 'answer_key' | 'combined') {
+    if (!selectedPaper) return;
+    setExporting(true);
+    try {
+      await exportPaperToDocx(selectedPaper, mode);
+      await onTrackDownload(selectedPaper, `DOCX (${mode})`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handlePrintPdf() {
+    if (!selectedPaper) return;
+    await onTrackDownload(selectedPaper, `PDF/Print (${viewMode})`);
+    window.print();
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {isExamCell
+              ? 'Approved Papers & Print Vault'
+              : 'Approvals, Paper Repository & Export'}
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            {isExamCell
+              ? 'Download secured PDF / Word question papers and mark official examination sets as printed.'
+              : 'Review submitted papers with answer keys, approve or return with remarks, and export official packs.'}
+          </p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row gap-3">
+        <div className="flex-1 relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by subject code, title, or exam..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+        >
+          <option value="ALL">All Visible Statuses</option>
+          {!isExamCell && <option value="Draft">Draft</option>}
+          {!isExamCell && <option value="Submitted">Submitted</option>}
+          {!isExamCell && <option value="Rejected">Rejected</option>}
+          <option value="Approved">Approved</option>
+          <option value="Finalized">Finalized</option>
+          <option value="Printed">Printed</option>
+        </select>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left List */}
+        <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
+            <span>{visiblePapers.length} paper(s)</span>
+            <span className="font-mono">Repository</span>
+          </div>
+          <div className="divide-y divide-slate-100 max-h-[650px] overflow-y-auto">
+            {visiblePapers.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No papers available in this view.
+              </div>
+            ) : (
+              visiblePapers.map((p) => {
+                const active = selectedPaper?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPaperId(p.id);
+                      setRemarks('');
+                    }}
+                    className={`w-full text-left p-4 transition-colors ${
+                      active ? 'bg-blue-50/60' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-semibold text-blue-900">
+                        {p.subjectCode} · {p.setCode} · v{p.version}
+                      </span>
+                      <PaperStatusText status={p.status} />
+                    </div>
+                    <p className="text-sm font-medium text-slate-900 mt-1">
+                      {p.subjectName}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                      {p.examType} · {p.maxMarks}M · {p.createdByName} · {p.downloadCount} exports
+                    </p>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Preview, Review & Export */}
+        <div className="lg:col-span-8 space-y-5">
+          {!selectedPaper ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
+              Select a paper from the repository to inspect, review, or export.
+            </div>
+          ) : (
+            <>
+              {/* Action & Export Toolbar */}
+              <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        { id: 'paper', label: 'Question Paper' },
+                        { id: 'answer_key', label: 'Answer Key' },
+                        { id: 'combined', label: 'Examiner Pack' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setViewMode(m.id)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          viewMode === m.id
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 mr-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showWatermark}
+                        onChange={(e) => setShowWatermark(e.target.checked)}
+                      />
+                      <span>Confidential Header</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handlePrintPdf}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Print / PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exporting}
+                      onClick={() =>
+                        handleDocxExport(
+                          viewMode === 'paper'
+                            ? 'question_paper'
+                            : viewMode === 'answer_key'
+                              ? 'answer_key'
+                              : 'combined'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap disabled:opacity-60"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{exporting ? 'Exporting...' : 'Download DOCX'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {selectedPaper.reviewRemarks && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+                    <span className="font-semibold">Scrutiny Remarks: </span>
+                    {selectedPaper.reviewRemarks}
+                  </div>
+                )}
+
+                {/* Workflow Controls */}
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
+                  {!isExamCell && (
+                    <button
+                      type="button"
+                      onClick={() => onClonePaper(selectedPaper)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Clone to New Draft</span>
+                    </button>
+                  )}
+
+                  {!isExamCell &&
+                    selectedPaper.createdBy === profile.uid &&
+                    (selectedPaper.status === 'Draft' ||
+                      selectedPaper.status === 'Rejected') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onReviewPaper(
+                            selectedPaper,
+                            'Submitted',
+                            'Submitted by faculty for HOD scrutiny'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Submit for Approval</span>
+                      </button>
+                    )}
+
+                  {isReviewer &&
+                    selectedPaper.status !== 'Printed' && (
+                      <div className="w-full pt-2 flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={remarks}
+                          onChange={(e) => setRemarks(e.target.value)}
+                          placeholder="Add approval note or rejection remarks..."
+                          className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                        />
+                        <div className="flex items-center gap-2 shrink-0">
+                          {selectedPaper.status !== 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onReviewPaper(
+                                  selectedPaper,
+                                  'Approved',
+                                  remarks || 'Approved by HOD for examination.'
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Approve</span>
+                            </button>
+                          )}
+                          {selectedPaper.status === 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onReviewPaper(
+                                  selectedPaper,
+                                  'Finalized',
+                                  remarks || 'Locked and released to Exam Cell.'
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Finalize & Lock</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReviewPaper(
+                                selectedPaper,
+                                'Rejected',
+                                remarks || 'Returned for question revision.'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                  {(isExamCell || effectiveRole === 'admin') &&
+                    (selectedPaper.status === 'Approved' ||
+                      selectedPaper.status === 'Finalized') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onReviewPaper(
+                            selectedPaper,
+                            'Printed',
+                            'Marked as printed and issued by Exam Cell'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-600 ml-auto"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Mark as Printed / Issued</span>
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              {/* Printable A4 Exam Sheet */}
+              <div className="print-sheet bg-white border border-slate-200 rounded-xl p-8 space-y-6">
+                {showWatermark && (
+                  <div className="text-center text-xs font-mono tracking-widest text-slate-400 border-b border-dashed border-slate-200 pb-2">
+                    CONFIDENTIAL · HINDUSTAN COLLEGE EXAMINATION CELL · {selectedPaper.status.toUpperCase()}
+                  </div>
+                )}
+
+                <div className="border border-slate-300 rounded-lg p-5 text-center space-y-2">
+                  <div className="flex justify-end">
+                    <div className="border border-slate-400 px-3 py-1 text-xs font-mono">
+                      Reg. No: [ _ _ _ _ _ _ _ _ _ ]
+                    </div>
+                  </div>
+                  <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">
+                    Hindustan College · Department of Information Technology
+                  </h2>
+                  <p className="text-xs font-semibold text-slate-700">
+                    {selectedPaper.examType} Examination — {selectedPaper.examMonthYear} ({selectedPaper.setCode})
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 text-left text-xs pt-2 border-t border-slate-200">
+                    <p>
+                      <span className="font-semibold">Course:</span> {selectedPaper.subjectCode} — {selectedPaper.subjectName}
+                    </p>
+                    <p>
+                      <span className="font-semibold">Programme:</span> {selectedPaper.degree} · Sem {selectedPaper.semester} ({selectedPaper.regulation})
+                    </p>
+                    <p>
+                      <span className="font-semibold">Duration:</span> {selectedPaper.duration}
+                    </p>
+                    <p>
+                      <span className="font-semibold">Maximum Marks:</span> {selectedPaper.maxMarks}
+                    </p>
+                  </div>
+                </div>
+
+                {(viewMode === 'paper' || viewMode === 'combined') && (
+                  <div className="space-y-6">
+                    {selectedPaper.instructions.length > 0 && (
+                      <div className="text-xs text-slate-700 space-y-1">
+                        <p className="font-semibold text-slate-900">
+                          Instructions to Candidates:
+                        </p>
+                        <ul className="list-disc pl-5 space-y-0.5">
+                          {selectedPaper.instructions.map((ins, i) => (
+                            <li key={i}>{ins}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {selectedPaper.sections.map((sec) => (
+                      <div key={sec.part} className="space-y-3">
+                        <div className="flex items-center justify-between border-b border-slate-300 pb-1">
+                          <h3 className="text-sm font-bold text-slate-900">
+                            PART {sec.part} — {sec.label}
+                          </h3>
+                          <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                            ({sec.questionsToAnswer} × {sec.marksEach} = {sec.totalMarks} Marks)
+                          </span>
+                        </div>
+                        <div className="space-y-3">
+                          {sec.questions.map((q, idx) => (
+                            <div key={idx} className="space-y-1">
+                              {q.isOrAlternative && (
+                                <p className="text-center text-xs font-semibold text-slate-600 py-0.5">
+                                  (OR)
+                                </p>
+                              )}
+                              <div className="flex items-start justify-between gap-4 text-sm text-slate-900">
+                                <p className="leading-relaxed">
+                                  <span className="font-mono font-semibold mr-2">
+                                    {q.subLabel
+                                      ? `${q.questionNo}(${q.subLabel})`
+                                      : `${q.questionNo}.`}
+                                  </span>
+                                  {q.questionText}
+                                </p>
+                                <span className="font-mono text-xs text-slate-500 whitespace-nowrap shrink-0">
+                                  [{q.coCode} · {q.bloomLevel} · {q.marks}M]
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {(viewMode === 'answer_key' || viewMode === 'combined') && (
+                  <div className="space-y-5 pt-4 border-t border-slate-300">
+                    <h3 className="text-sm font-bold uppercase text-center text-slate-900">
+                      Examiner Answer Key & Marking Scheme
+                    </h3>
+                    {selectedPaper.sections.map((sec) => (
+                      <div key={sec.part} className="space-y-3">
+                        <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-1">
+                          PART {sec.part} — Key
+                        </h4>
+                        {sec.questions.map((q, idx) => (
+                          <div key={idx} className="text-xs text-slate-700 space-y-1">
+                            <p className="font-semibold text-slate-900">
+                              {q.subLabel ? `${q.questionNo}(${q.subLabel})` : `${q.questionNo}.`} [{q.marks} Marks]
+                            </p>
+                            <p className="leading-relaxed">{q.modelAnswer}</p>
+                            {q.markSplit.length > 0 && (
+                              <ul className="list-disc pl-5 text-slate-600">
+                                {q.markSplit.map((m, mi) => (
+                                  <li key={mi}>
+                                    {m.point} — <span className="font-mono font-semibold">{m.marks}M</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Paper Audit Trail */}
+              {!isExamCell && paperLogs.length > 0 && (
+                <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Paper Audit Trail
+                  </h3>
+                  <div className="divide-y divide-slate-100">
+                    {paperLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="py-2 flex items-center justify-between gap-4 text-xs"
+                      >
+                        <div>
+                          <span className="font-medium text-slate-900">
+                            {log.action}
+                          </span>
+                          <span className="text-slate-500"> · {log.remarks}</span>
+                        </div>
+                        <span className="font-mono text-slate-500 shrink-0">
+                          {log.actorName} ({log.actorRole})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PaperStatusText({ status }: { status: PaperStatus }) {
+  const color =
+    status === 'Approved' || status === 'Finalized' || status === 'Printed'
+      ? 'text-emerald-700'
+      : status === 'Rejected'
+        ? 'text-red-700'
+        : status === 'Submitted' || status === 'Under Review'
+          ? 'text-amber-700'
+          : 'text-slate-500';
+  return <span className={`font-medium ${color}`}>{status}</span>;
+}

@@ -1,0 +1,583 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Primitive Helpers
+    // -------------------------------------------------------------------------
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+    function isBootstrappedAdminEmail() {
+      return isVerifiedUser()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'muthaiya.cbe@gmail.com';
+    }
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+    function userExists() {
+      return exists(userDocPath());
+    }
+    function userDoc() {
+      return get(userDocPath());
+    }
+    function isActiveUser() {
+      return isVerifiedUser() && userExists() && userDoc().data.status == 'active';
+    }
+    function isAdmin() {
+      return isBootstrappedAdminEmail() || (isActiveUser() && userDoc().data.role == 'admin');
+    }
+    function isHod() {
+      return isActiveUser() && userDoc().data.role == 'hod';
+    }
+    function isFaculty() {
+      return isActiveUser() && userDoc().data.role == 'faculty';
+    }
+    function isExamCell() {
+      return isActiveUser() && userDoc().data.role == 'exam_cell';
+    }
+    function isStaffReviewer() {
+      return isAdmin() || isHod();
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Phase 4)
+    // -------------------------------------------------------------------------
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'department',
+          'assignedSubjectIds', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'role', 'designation', 'department',
+          'assignedSubjectIds', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['admin', 'hod', 'faculty', 'exam_cell']
+        && (!('designation' in data) || (data.designation is string && data.designation.size() <= 100))
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 100
+        && data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 20
+        && (data.assignedSubjectIds.size() == 0 || (data.assignedSubjectIds[0] is string && data.assignedSubjectIds[0].size() <= 128))
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data, subjectId) {
+      return data.keys().hasAll([
+          'id', 'code', 'name', 'programme', 'degree', 'semester', 'regulation',
+          'credits', 'subjectType', 'academicYear', 'assignedFacultyIds',
+          'syllabusLocked', 'courseOutcomes', 'units', 'minQuestionThreshold',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'programme', 'degree', 'semester', 'regulation',
+          'credits', 'subjectType', 'academicYear', 'assignedFacultyIds',
+          'syllabusLocked', 'courseOutcomes', 'units', 'minQuestionThreshold',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == subjectId
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 20
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
+        && data.programme in ['UG', 'PG']
+        && data.degree is string && data.degree.size() >= 2 && data.degree.size() <= 60
+        && data.semester is int && data.semester >= 1 && data.semester <= 8
+        && data.regulation is string && data.regulation.size() >= 2 && data.regulation.size() <= 30
+        && data.credits is int && data.credits >= 1 && data.credits <= 10
+        && data.subjectType in ['Theory', 'Practical']
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
+        && data.assignedFacultyIds is list && data.assignedFacultyIds.size() <= 15
+        && (data.assignedFacultyIds.size() == 0 || (data.assignedFacultyIds[0] is string && data.assignedFacultyIds[0].size() <= 128))
+        && data.syllabusLocked is bool
+        && data.courseOutcomes is list && data.courseOutcomes.size() <= 8
+        && (data.courseOutcomes.size() == 0 || data.courseOutcomes[0] is map)
+        && data.units is list && data.units.size() <= 8
+        && (data.units.size() == 0 || data.units[0] is map)
+        && data.minQuestionThreshold is int && data.minQuestionThreshold >= 1 && data.minQuestionThreshold <= 500
+        && data.status in ['active', 'inactive']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(data, questionId) {
+      return data.keys().hasAll([
+          'id', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
+          'questionText', 'marks', 'difficulty', 'bloomLevel', 'coCode',
+          'modelAnswer', 'markSplit', 'status', 'usageCount',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType',
+          'questionText', 'mcqOptions', 'correctOption', 'marks', 'difficulty',
+          'bloomLevel', 'coCode', 'eitherOrPairCode', 'modelAnswer', 'markSplit',
+          'alternativeAnswers', 'reference', 'equationLatex', 'status',
+          'reviewRemarks', 'usageCount', 'lastUsedAt', 'createdBy',
+          'createdByName', 'reviewedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == questionId
+        && isValidId(data.subjectId)
+        && data.subjectCode is string && data.subjectCode.size() >= 2 && data.subjectCode.size() <= 20
+        && data.unitNo is int && data.unitNo >= 1 && data.unitNo <= 8
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160
+        && data.questionType in ['MCQ', 'FillBlanks', 'TrueFalse', 'MatchFollowing', 'ShortAnswer', 'Paragraph', 'Essay', 'CaseStudy']
+        && data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 4000
+        && (!('mcqOptions' in data) || (data.mcqOptions is list && data.mcqOptions.size() <= 4 && (data.mcqOptions.size() == 0 || data.mcqOptions[0] is string)))
+        && (!('correctOption' in data) || (data.correctOption is string && data.correctOption.size() <= 200))
+        && data.marks is int && data.marks >= 1 && data.marks <= 25
+        && data.difficulty in ['Easy', 'Medium', 'Hard']
+        && data.bloomLevel in ['Remember', 'Understand', 'Apply', 'Analyze', 'Evaluate', 'Create']
+        && data.coCode in ['CO1', 'CO2', 'CO3', 'CO4', 'CO5']
+        && (!('eitherOrPairCode' in data) || (data.eitherOrPairCode is string && data.eitherOrPairCode.size() <= 40))
+        && data.modelAnswer is string && data.modelAnswer.size() <= 6000
+        && data.markSplit is list && data.markSplit.size() <= 10
+        && (data.markSplit.size() == 0 || data.markSplit[0] is map)
+        && (!('alternativeAnswers' in data) || (data.alternativeAnswers is string && data.alternativeAnswers.size() <= 1500))
+        && (!('reference' in data) || (data.reference is string && data.reference.size() <= 300))
+        && (!('equationLatex' in data) || (data.equationLatex is string && data.equationLatex.size() <= 1000))
+        && data.status in ['Draft', 'Submitted', 'Approved', 'Rejected']
+        && (!('reviewRemarks' in data) || (data.reviewRemarks is string && data.reviewRemarks.size() <= 1000))
+        && data.usageCount is int && data.usageCount >= 0 && data.usageCount <= 10000
+        && (!('lastUsedAt' in data) || data.lastUsedAt == null || data.lastUsedAt is timestamp)
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlueprint(data, blueprintId) {
+      return data.keys().hasAll([
+          'id', 'name', 'programme', 'subjectId', 'examType', 'maxMarks',
+          'duration', 'sections', 'difficultyMix', 'createdBy',
+          'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'programme', 'subjectId', 'examType', 'maxMarks',
+          'duration', 'sections', 'difficultyMix', 'unitDistribution',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == blueprintId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.programme in ['UG', 'PG']
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.examType in ['Internal I', 'Internal II', 'Model Exam', 'Semester Exam']
+        && data.maxMarks is int && data.maxMarks >= 10 && data.maxMarks <= 200
+        && data.duration is string && data.duration.size() >= 2 && data.duration.size() <= 60
+        && data.sections is list && data.sections.size() >= 1 && data.sections.size() <= 6
+        && data.sections[0] is map
+        && data.difficultyMix is map
+        && (!('unitDistribution' in data) || (data.unitDistribution is list && data.unitDistribution.size() <= 8))
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaper(data, paperId) {
+      return data.keys().hasAll([
+          'id', 'title', 'blueprintId', 'subjectId', 'subjectCode', 'subjectName',
+          'programme', 'degree', 'semester', 'regulation', 'academicYear',
+          'examType', 'examMonthYear', 'duration', 'maxMarks', 'setCode',
+          'instructions', 'generationMode', 'sections', 'status', 'version',
+          'downloadCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'blueprintId', 'subjectId', 'subjectCode', 'subjectName',
+          'programme', 'degree', 'semester', 'regulation', 'academicYear',
+          'examType', 'examMonthYear', 'duration', 'maxMarks', 'setCode',
+          'instructions', 'generationMode', 'sections', 'status', 'reviewRemarks',
+          'version', 'watermarkText', 'createdBy', 'createdByName', 'approvedBy',
+          'approvedByName', 'printedBy', 'printedAt', 'downloadCount',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == paperId
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && isValidId(data.blueprintId)
+        && isValidId(data.subjectId)
+        && data.subjectCode is string && data.subjectCode.size() >= 2 && data.subjectCode.size() <= 20
+        && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 160
+        && data.programme in ['UG', 'PG']
+        && data.degree is string && data.degree.size() >= 2 && data.degree.size() <= 60
+        && data.semester is int && data.semester >= 1 && data.semester <= 8
+        && data.regulation is string && data.regulation.size() >= 2 && data.regulation.size() <= 30
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
+        && data.examType in ['Internal I', 'Internal II', 'Model Exam', 'Semester Exam']
+        && data.examMonthYear is string && data.examMonthYear.size() >= 2 && data.examMonthYear.size() <= 40
+        && data.duration is string && data.duration.size() >= 2 && data.duration.size() <= 60
+        && data.maxMarks is int && data.maxMarks >= 10 && data.maxMarks <= 200
+        && data.setCode in ['Set A', 'Set B', 'Set C']
+        && data.instructions is list && data.instructions.size() <= 10
+        && (data.instructions.size() == 0 || (data.instructions[0] is string && data.instructions[0].size() <= 300))
+        && data.generationMode in ['Automatic', 'Semi-Automatic', 'Manual']
+        && data.sections is list && data.sections.size() >= 1 && data.sections.size() <= 6
+        && data.sections[0] is map
+        && data.status in ['Draft', 'Submitted', 'Under Review', 'Approved', 'Rejected', 'Finalized', 'Printed']
+        && (!('reviewRemarks' in data) || (data.reviewRemarks is string && data.reviewRemarks.size() <= 1000))
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && (!('watermarkText' in data) || (data.watermarkText is string && data.watermarkText.size() <= 60))
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (!('approvedByName' in data) || data.approvedByName == null || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (!('printedBy' in data) || data.printedBy == null || (data.printedBy is string && data.printedBy.size() <= 128))
+        && (!('printedAt' in data) || data.printedAt == null || data.printedAt is timestamp)
+        && data.downloadCount is int && data.downloadCount >= 0 && data.downloadCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'entityType', 'entityId', 'entityTitle', 'action',
+          'remarks', 'actorUid', 'actorName', 'actorRole', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'id', 'entityType', 'entityId', 'entityTitle', 'action',
+          'remarks', 'actorUid', 'actorName', 'actorRole', 'timestamp'
+        ])
+        && isValidId(data.id) && data.id == logId
+        && data.entityType in ['paper', 'question', 'subject', 'user']
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.entityTitle is string && data.entityTitle.size() >= 1 && data.entityTitle.size() <= 200
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.remarks is string && data.remarks.size() <= 1000
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole in ['admin', 'hod', 'faculty', 'exam_cell']
+        && data.timestamp is timestamp;
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll([
+          'id', 'recipientUid', 'targetRole', 'title', 'message',
+          'category', 'isRead', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'recipientUid', 'targetRole', 'title', 'message',
+          'category', 'relatedId', 'isRead', 'createdBy', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == notifId
+        && data.recipientUid is string && data.recipientUid.size() <= 128
+        && data.targetRole in ['all', 'admin', 'hod', 'faculty', 'exam_cell']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && data.category in ['review', 'approval', 'rejection', 'threshold', 'announcement']
+        && (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128))
+        && data.isRead is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Users (PII Isolation & Anti-Privilege Escalation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaffReviewer());
+      allow list: if isStaffReviewer() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'active'
+        && (isBootstrappedAdminEmail() ? incoming().role in ['admin', 'hod', 'faculty', 'exam_cell'] : incoming().role == 'faculty');
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin can manage roles, status, and assigned subjects
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'role', 'designation', 'department', 'assignedSubjectIds', 'status', 'updatedAt'
+          ])) ||
+          // Tier 2: Owner can only update displayName / designation (cannot change role, status, or assignedSubjectIds)
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'designation', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Subjects & Syllabus
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (
+        isStaffReviewer() ||
+        (isFaculty() && request.auth.uid in existing().assignedFacultyIds)
+      );
+      allow list: if isStaffReviewer() || (isFaculty() && request.auth.uid in resource.data.assignedFacultyIds);
+
+      allow create: if isStaffReviewer()
+        && isValidId(subjectId)
+        && isValidSubject(incoming(), subjectId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(subjectId)
+        && isValidSubject(incoming(), subjectId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin / HOD can update subject metadata, faculty assignments, lock syllabus
+          (isStaffReviewer() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'name', 'programme', 'degree', 'semester', 'regulation', 'credits',
+            'subjectType', 'academicYear', 'assignedFacultyIds', 'syllabusLocked',
+            'courseOutcomes', 'units', 'minQuestionThreshold', 'status', 'updatedAt'
+          ])) ||
+          // Tier 2: Assigned Faculty can edit units & COs ONLY if syllabus is NOT locked
+          (isFaculty()
+            && request.auth.uid in existing().assignedFacultyIds
+            && existing().syllabusLocked == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['units', 'courseOutcomes', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(subjectId);
+    }
+
+    // 3. Questions & Model Answer Bank (Confidential: Exam Cell Blocked)
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId) && (
+        isStaffReviewer() ||
+        (isFaculty() && (existing().createdBy == request.auth.uid || existing().subjectId in userDoc().data.assignedSubjectIds))
+      );
+      allow list: if isStaffReviewer() || (
+        isFaculty() && (resource.data.createdBy == request.auth.uid || resource.data.subjectId in userDoc().data.assignedSubjectIds)
+      );
+
+      allow create: if (isStaffReviewer() || isFaculty())
+        && isValidId(questionId)
+        && isValidQuestion(incoming(), questionId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().usageCount == 0
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && (
+          isStaffReviewer() ||
+          (incoming().subjectId in userDoc().data.assignedSubjectIds && incoming().status in ['Draft', 'Submitted'])
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(questionId)
+        && isValidQuestion(incoming(), questionId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin / HOD can review, edit, approve, reject
+          (isStaffReviewer() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'subjectId', 'subjectCode', 'unitNo', 'topic', 'questionType', 'questionText',
+            'mcqOptions', 'correctOption', 'marks', 'difficulty', 'bloomLevel', 'coCode',
+            'eitherOrPairCode', 'modelAnswer', 'markSplit', 'alternativeAnswers',
+            'reference', 'equationLatex', 'status', 'reviewRemarks', 'reviewedBy',
+            'usageCount', 'lastUsedAt', 'updatedAt'
+          ])) ||
+          // Tier 2: Faculty author can edit Draft/Rejected questions and submit for review
+          (isFaculty()
+            && existing().createdBy == request.auth.uid
+            && existing().status in ['Draft', 'Rejected']
+            && incoming().status in ['Draft', 'Submitted']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unitNo', 'topic', 'questionType', 'questionText', 'mcqOptions', 'correctOption',
+              'marks', 'difficulty', 'bloomLevel', 'coCode', 'eitherOrPairCode',
+              'modelAnswer', 'markSplit', 'alternativeAnswers', 'reference', 'equationLatex',
+              'status', 'updatedAt'
+            ])) ||
+          // Tier 3: Assigned faculty incrementing usage count when generating a paper
+          (isFaculty()
+            && existing().subjectId in userDoc().data.assignedSubjectIds
+            && existing().status == 'Approved'
+            && incoming().usageCount == existing().usageCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usageCount', 'lastUsedAt', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(questionId) && (
+        isStaffReviewer() ||
+        (isFaculty() && existing().createdBy == request.auth.uid && existing().status in ['Draft', 'Rejected'])
+      );
+    }
+
+    // 4. Blueprints / Paper Patterns (Exam Cell Blocked)
+    match /blueprints/{blueprintId} {
+      allow get: if isValidId(blueprintId) && (isStaffReviewer() || isFaculty());
+      allow list: if isStaffReviewer() || isFaculty();
+
+      allow create: if (isStaffReviewer() || isFaculty())
+        && isValidId(blueprintId)
+        && isValidBlueprint(incoming(), blueprintId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if (isStaffReviewer() || isFaculty())
+        && isValidId(blueprintId)
+        && isValidBlueprint(incoming(), blueprintId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isStaffReviewer() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'programme', 'subjectId', 'examType', 'maxMarks', 'duration',
+            'sections', 'difficultyMix', 'unitDistribution', 'updatedAt'
+          ])) ||
+          (isFaculty() && existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'programme', 'subjectId', 'examType', 'maxMarks', 'duration',
+            'sections', 'difficultyMix', 'unitDistribution', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(blueprintId) && (
+        isStaffReviewer() || (isFaculty() && existing().createdBy == request.auth.uid)
+      );
+    }
+
+    // 5. Generated Question Papers & Approval Workflow
+    match /papers/{paperId} {
+      allow get: if isValidId(paperId) && (
+        isStaffReviewer() ||
+        (isFaculty() && (existing().createdBy == request.auth.uid || existing().subjectId in userDoc().data.assignedSubjectIds)) ||
+        (isExamCell() && existing().status in ['Approved', 'Finalized', 'Printed'])
+      );
+      allow list: if isStaffReviewer()
+        || (isFaculty() && (resource.data.createdBy == request.auth.uid || resource.data.subjectId in userDoc().data.assignedSubjectIds))
+        || (isExamCell() && resource.data.status in ['Approved', 'Finalized', 'Printed']);
+
+      allow create: if (isStaffReviewer() || isFaculty())
+        && isValidId(paperId)
+        && isValidPaper(incoming(), paperId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().downloadCount == 0
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && exists(/databases/$(database)/documents/blueprints/$(incoming().blueprintId))
+        && (
+          isStaffReviewer() ||
+          (incoming().subjectId in userDoc().data.assignedSubjectIds && incoming().status in ['Draft', 'Submitted'])
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(paperId)
+        && isValidPaper(incoming(), paperId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin can always manage or correct any paper state
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'examMonthYear', 'duration', 'instructions', 'sections', 'status',
+            'reviewRemarks', 'version', 'watermarkText', 'approvedBy', 'approvedByName',
+            'printedBy', 'printedAt', 'downloadCount', 'updatedAt'
+          ])) ||
+          // Tier 2: HOD can review, edit, approve, reject before Printed terminal lock
+          (isHod() && existing().status != 'Printed' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'examMonthYear', 'duration', 'instructions', 'sections', 'status',
+            'reviewRemarks', 'version', 'watermarkText', 'approvedBy', 'approvedByName',
+            'downloadCount', 'updatedAt'
+          ])) ||
+          // Tier 3: Faculty author can edit/submit Draft or Rejected papers
+          (isFaculty()
+            && existing().createdBy == request.auth.uid
+            && existing().status in ['Draft', 'Rejected']
+            && incoming().status in ['Draft', 'Submitted']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'examMonthYear', 'duration', 'instructions', 'sections',
+              'status', 'version', 'watermarkText', 'updatedAt'
+            ])) ||
+          // Tier 4: Exam Cell can mark Approved/Finalized papers as Printed and track downloads
+          (isExamCell()
+            && existing().status in ['Approved', 'Finalized', 'Printed']
+            && incoming().status in ['Finalized', 'Printed']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'printedBy', 'printedAt', 'downloadCount', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(paperId) && (
+        isAdmin() ||
+        (isHod() && existing().status in ['Draft', 'Rejected']) ||
+        (isFaculty() && existing().createdBy == request.auth.uid && existing().status == 'Draft')
+      );
+    }
+
+    // 6. Immutable Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isStaffReviewer() || (isActiveUser() && existing().actorUid == request.auth.uid));
+      allow list: if isStaffReviewer() || (isActiveUser() && resource.data.actorUid == request.auth.uid);
+
+      allow create: if isActiveUser()
+        && isValidId(logId)
+        && isValidAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().timestamp == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // 7. Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isActiveUser() && (
+        isAdmin() ||
+        existing().recipientUid == request.auth.uid ||
+        existing().targetRole == userDoc().data.role ||
+        existing().targetRole == 'all'
+      );
+      allow list: if isActiveUser() && (
+        isAdmin() ||
+        resource.data.recipientUid == request.auth.uid ||
+        resource.data.targetRole == userDoc().data.role ||
+        resource.data.targetRole == 'all'
+      );
+
+      allow create: if isActiveUser()
+        && isValidId(notifId)
+        && isValidNotification(incoming(), notifId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isActiveUser()
+        && isValidId(notifId)
+        && isValidNotification(incoming(), notifId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
+        && (isAdmin() || existing().recipientUid == request.auth.uid || existing().targetRole == userDoc().data.role || existing().targetRole == 'all');
+
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+  }
+}
