@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileText,
   RotateCcw,
   ScanSearch,
+  Settings,
   Shield,
   Users,
 } from 'lucide-react';
@@ -33,6 +35,10 @@ interface AnalyticsAndStaffProps {
   mode: 'reports' | 'roles_permissions';
   profile: UserProfile;
   effectiveRole: UserRole;
+  activeDeptCode: string;
+  onSwitchDept: (deptCode: string) => void;
+  isDemoMode: boolean;
+  onResetDemo: () => void;
   departments: Department[];
   subjects: Subject[];
   questions: Question[];
@@ -60,6 +66,8 @@ const BLOOMS: BloomLevel[] = [
 const COS: CoCode[] = ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'];
 const ALL_ROLES: UserRole[] = ['admin', 'hod', 'faculty', 'exam_cell'];
 
+type SettingsTab = 'general' | 'permissions' | 'staff' | 'logs';
+
 interface DuplicatePair {
   q1: Question;
   q2: Question;
@@ -71,6 +79,10 @@ export function AnalyticsAndStaff({
   mode,
   profile,
   effectiveRole,
+  activeDeptCode,
+  onSwitchDept,
+  isDemoMode,
+  onResetDemo,
   departments,
   subjects,
   questions,
@@ -85,6 +97,26 @@ export function AnalyticsAndStaff({
 }: AnalyticsAndStaffProps) {
   const isAdmin = effectiveRole === 'admin';
   const [scanExecuted, setScanExecuted] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [institutionTitle, setInstitutionTitle] = useState(
+    () => localStorage.getItem('qapgs_institution_name') || 'Hindustan College of Arts & Science'
+  );
+  const [defaultWatermark, setDefaultWatermark] = useState(
+    () => localStorage.getItem('qapgs_default_watermark') || 'CONFIDENTIAL'
+  );
+  const [defaultAcademicYear, setDefaultAcademicYear] = useState(
+    () => localStorage.getItem('qapgs_default_ay') || '2025-2026'
+  );
+  const [settingsSaved, setSettingsSaved] = useState(false);
+
+  function handleSaveGeneralSettings(e: React.FormEvent) {
+    e.preventDefault();
+    localStorage.setItem('qapgs_institution_name', institutionTitle.trim());
+    localStorage.setItem('qapgs_default_watermark', defaultWatermark.trim());
+    localStorage.setItem('qapgs_default_ay', defaultAcademicYear.trim());
+    setSettingsSaved(true);
+    setTimeout(() => setSettingsSaved(false), 2500);
+  }
 
   const duplicatePairs = useMemo<DuplicatePair[]>(() => {
     if (!scanExecuted) return [];
@@ -168,18 +200,23 @@ export function AnalyticsAndStaff({
   }
 
   if (mode === 'roles_permissions') {
+    const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
+      { id: 'general', label: 'General settings', icon: <Settings className="w-4 h-4" /> },
+      { id: 'permissions', label: 'Roles & permissions', icon: <Shield className="w-4 h-4" /> },
+      { id: 'staff', label: 'Staff access', icon: <Users className="w-4 h-4" /> },
+      { id: 'logs', label: 'Audit logs', icon: <FileText className="w-4 h-4" /> },
+    ];
+
     return (
-      <div className="space-y-8">
+      <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">
-              Roles & permissions
-            </h1>
+            <h1 className="text-2xl font-bold text-slate-900">Settings</h1>
             <p className="text-sm text-slate-600 mt-1">
-              Edit which modules each role can access. Sidebar navigation and route guards update immediately.
+              Manage common system preferences, module permissions, staff department assignments, and audit history.
             </p>
           </div>
-          {isAdmin && (
+          {isAdmin && settingsTab === 'permissions' && (
             <button
               type="button"
               onClick={onResetPermissionMatrix}
@@ -191,169 +228,317 @@ export function AnalyticsAndStaff({
           )}
         </div>
 
-        {/* Editable Permission Matrix */}
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
-            <Shield className="w-4 h-4 text-blue-900" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Module permission matrix
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-5">Module</th>
-                  {ALL_ROLES.map((r) => (
-                    <th key={r} className="py-3 px-4 text-center">
-                      {ROLE_DEFINITIONS[r].shortLabel}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {MODULE_ORDER.map((mod) => {
-                  const meta = MODULE_META[mod];
-                  return (
-                    <tr key={mod} className="hover:bg-slate-50">
-                      <td className="py-3.5 px-5">
-                        <p className="font-medium text-slate-900">{meta.label}</p>
-                        <p className="text-xs text-slate-500">{meta.description}</p>
-                      </td>
-                      {ALL_ROLES.map((role) => {
-                        const checked = Boolean(permissionMatrix[mod]?.[role]);
-                        const locked = mod === 'roles_permissions' && role === 'admin';
-                        return (
-                          <td key={role} className="py-3.5 px-4 text-center">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={!isAdmin || locked}
-                              onChange={() => handleMatrixToggle(mod, role)}
-                              className="w-4 h-4 accent-blue-900 cursor-pointer disabled:opacity-50"
-                            />
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Staff Accounts */}
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-900" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Staff accounts & department scope
-              </h2>
-            </div>
-            <span className="text-xs text-slate-500 font-mono tabular-nums">
-              {staffList.length} staff
-            </span>
-          </div>
-
-          <div className="divide-y divide-slate-100">
-            {staffList.map((member) => (
-              <div
-                key={member.uid}
-                className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        {/* Settings Navigation Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          {tabs.map((tab) => {
+            const active = settingsTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSettingsTab(tab.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
               >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tab 1: General & Common Settings */}
+        {settingsTab === 'general' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={handleSaveGeneralSettings}
+              className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+            >
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Institution &amp; exam defaults
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Common defaults applied across question paper headers and exports.
+                </p>
+              </div>
+
+              {settingsSaved && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Common settings saved.</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Institution header title
+                </label>
+                <input
+                  type="text"
+                  value={institutionTitle}
+                  onChange={(e) => setInstitutionTitle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {member.displayName}
-                    {member.uid === profile.uid ? ' (You)' : ''}
-                  </p>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Default watermark text
+                  </label>
+                  <input
+                    type="text"
+                    value={defaultWatermark}
+                    onChange={(e) => setDefaultWatermark(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Default academic year
+                  </label>
+                  <input
+                    type="text"
+                    value={defaultAcademicYear}
+                    onChange={(e) => setDefaultAcademicYear(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800"
+                >
+                  Save settings
+                </button>
+              </div>
+            </form>
+
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Active department workspace
+                  </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {member.email} · {member.departmentCode} ({member.department}) · {member.status}
+                    Select which department workspace is displayed alongside Common Languages (LN).
                   </p>
                 </div>
 
-                {isAdmin && (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <select
-                      value={member.departmentCode}
-                      onChange={(e) => {
-                        const d = departments.find((dep) => dep.code === e.target.value);
-                        onUpdateStaffMember(member, {
-                          departmentCode: e.target.value,
-                          department: d?.name || e.target.value,
-                        });
-                      }}
-                      className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                    >
-                      {departments.map((d) => (
-                        <option key={d.code} value={d.code}>
-                          {d.code} — {d.name}
-                        </option>
-                      ))}
-                    </select>
-
-                    <select
-                      value={member.role}
-                      onChange={(e) =>
-                        onUpdateStaffMember(member, {
-                          role: e.target.value as UserRole,
-                        })
-                      }
-                      className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="hod">HOD / Reviewer</option>
-                      <option value="faculty">Faculty</option>
-                      <option value="exam_cell">Exam Cell</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      disabled={member.uid === profile.uid}
-                      onClick={() =>
-                        onUpdateStaffMember(member, {
-                          status: member.status === 'active' ? 'inactive' : 'active',
-                        })
-                      }
-                      className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      {member.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </div>
-                )}
+                <select
+                  value={activeDeptCode}
+                  onChange={(e) => onSwitchDept(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {departments
+                    .filter((d) => d.status === 'active')
+                    .map((dept) => (
+                      <option key={dept.code} value={dept.code}>
+                        {dept.code} — {dept.name}
+                      </option>
+                    ))}
+                </select>
               </div>
-            ))}
-          </div>
-        </section>
 
-        {/* Audit Logs */}
-        {auditLogs.length > 0 && (
+              {isDemoMode && (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Catalog &amp; data reset
+                  </h2>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Restore the seeded multi-department subjects, blueprints, and unique questions back to initial defaults.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onResetDemo}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restore default catalog</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Editable Permission Matrix */}
+        {settingsTab === 'permissions' && (
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
+              <Shield className="w-4 h-4 text-blue-900" />
               <h2 className="text-base font-semibold text-slate-900">
-                Recent activity & audit log
+                Role &amp; module permission matrix
               </h2>
             </div>
-            <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-              {auditLogs.slice(0, 25).map((log) => (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-5">Module</th>
+                    {ALL_ROLES.map((r) => (
+                      <th key={r} className="py-3 px-4 text-center">
+                        {ROLE_DEFINITIONS[r].shortLabel}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {MODULE_ORDER.map((mod) => {
+                    const meta = MODULE_META[mod];
+                    return (
+                      <tr key={mod} className="hover:bg-slate-50">
+                        <td className="py-3.5 px-5">
+                          <p className="font-medium text-slate-900">{meta.label}</p>
+                          <p className="text-xs text-slate-500">{meta.description}</p>
+                        </td>
+                        {ALL_ROLES.map((role) => {
+                          const checked = Boolean(permissionMatrix[mod]?.[role]);
+                          const locked = mod === 'roles_permissions' && role === 'admin';
+                          return (
+                            <td key={role} className="py-3.5 px-4 text-center">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!isAdmin || locked}
+                                onChange={() => handleMatrixToggle(mod, role)}
+                                className="w-4 h-4 accent-blue-900 cursor-pointer disabled:opacity-50"
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* Tab 3: Staff Accounts */}
+        {settingsTab === 'staff' && (
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-blue-900" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  Staff accounts &amp; department scope
+                </h2>
+              </div>
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
+                {staffList.length} staff
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {staffList.map((member) => (
                 <div
-                  key={log.id}
-                  className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  key={member.uid}
+                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
                   <div>
-                    <span className="font-semibold text-slate-900">{log.action}</span>
-                    <span className="text-slate-600"> — {log.entityTitle}</span>
-                    {log.remarks && (
-                      <p className="text-slate-500 mt-0.5">{log.remarks}</p>
-                    )}
+                    <p className="text-sm font-semibold text-slate-900">
+                      {member.displayName}
+                      {member.uid === profile.uid ? ' (You)' : ''}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {member.email} · {member.departmentCode} ({member.department}) · {member.status}
+                    </p>
                   </div>
-                  <span className="font-mono text-slate-500 shrink-0">
-                    {log.actorName} ({log.actorRole})
-                  </span>
+
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <select
+                        value={member.departmentCode}
+                        onChange={(e) => {
+                          const d = departments.find((dep) => dep.code === e.target.value);
+                          onUpdateStaffMember(member, {
+                            departmentCode: e.target.value,
+                            department: d?.name || e.target.value,
+                          });
+                        }}
+                        className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                      >
+                        {departments.map((d) => (
+                          <option key={d.code} value={d.code}>
+                            {d.code} — {d.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={member.role}
+                        onChange={(e) =>
+                          onUpdateStaffMember(member, {
+                            role: e.target.value as UserRole,
+                          })
+                        }
+                        className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                      >
+                        <option value="admin">Admin</option>
+                        <option value="hod">HOD / Reviewer</option>
+                        <option value="faculty">Faculty</option>
+                        <option value="exam_cell">Exam Cell</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        disabled={member.uid === profile.uid}
+                        onClick={() =>
+                          onUpdateStaffMember(member, {
+                            status: member.status === 'active' ? 'inactive' : 'active',
+                          })
+                        }
+                        className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        {member.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
+          </section>
+        )}
+
+        {/* Tab 4: Audit Logs */}
+        {settingsTab === 'logs' && (
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-semibold text-slate-900">
+                Recent activity &amp; audit log
+              </h2>
+            </div>
+            {auditLogs.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500">No audit entries yet.</div>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                {auditLogs.slice(0, 40).map((log) => (
+                  <div
+                    key={log.id}
+                    className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-900">{log.action}</span>
+                      <span className="text-slate-600"> — {log.entityTitle}</span>
+                      {log.remarks && (
+                        <p className="text-slate-500 mt-0.5">{log.remarks}</p>
+                      )}
+                    </div>
+                    <span className="font-mono text-slate-500 shrink-0">
+                      {log.actorName} ({log.actorRole})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
       </div>

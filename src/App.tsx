@@ -10,8 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  RotateCcw,
-  Shield,
+  Settings,
   Sliders,
   X,
 } from 'lucide-react';
@@ -103,7 +102,7 @@ const TAB_ICONS: Record<ModuleKey, React.ReactNode> = {
   review_approval: <ClipboardCheck className="w-4 h-4" />,
   paper_history: <History className="w-4 h-4" />,
   reports: <BarChart3 className="w-4 h-4" />,
-  roles_permissions: <Shield className="w-4 h-4" />,
+  roles_permissions: <Settings className="w-4 h-4" />,
 };
 
 export default function App() {
@@ -118,7 +117,6 @@ export default function App() {
   const [demoStore, setDemoStore] = useState<DemoStoreState | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
   const [activeDeptCode, setActiveDeptCode] = useState<string>('IT');
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('dashboard');
@@ -138,10 +136,7 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
-  const effectiveRole: UserRole =
-    profile?.role === 'admin' && previewRole
-      ? previewRole
-      : profile?.role || 'faculty';
+  const effectiveRole: UserRole = profile?.role || 'faculty';
 
   useEffect(() => {
     testConnection();
@@ -212,7 +207,6 @@ export default function App() {
       setIsDemoMode(true);
       setDemoStore(store);
       setProfile(matchedStaff);
-      setPreviewRole(null);
       setActiveDeptCode(dept);
       setAuthError(null);
       setFailedAttempts(0);
@@ -443,13 +437,11 @@ export default function App() {
       setIsDemoMode(false);
       setDemoStore(null);
       setProfile(null);
-      setPreviewRole(null);
       setActiveTab('dashboard');
       return;
     }
     await signOut(auth);
     setProfile(null);
-    setPreviewRole(null);
     setActiveTab('dashboard');
   }
 
@@ -459,19 +451,6 @@ export default function App() {
     setActiveDeptCode('IT');
     localStorage.setItem(DEMO_DEPT_STORAGE_KEY, 'IT');
     commitDemoStore(fresh, profile);
-  }
-
-  function handleSwitchRole(nextRole: UserRole) {
-    if (isDemoMode) {
-      const acc = DEMO_ACCOUNTS.find((a) => a.role === nextRole);
-      if (acc) {
-        enterDemoSession(acc, activeDeptCode);
-      }
-      return;
-    }
-    if (profile?.role === 'admin') {
-      setPreviewRole(nextRole === 'admin' ? null : nextRole);
-    }
   }
 
   function handleSwitchDept(nextDeptCode: string) {
@@ -1704,61 +1683,6 @@ export default function App() {
     ? activeTab
     : allowedModules[0] || 'dashboard';
 
-  const roleSwitcherControl = (
-    <div className="space-y-2.5">
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <label className="block text-xs font-medium text-slate-500">
-            Active role
-          </label>
-          {isDemoMode && (
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              title="Reset demo data"
-              className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset demo</span>
-            </button>
-          )}
-        </div>
-        <select
-          value={effectiveRole}
-          onChange={(e) => handleSwitchRole(e.target.value as UserRole)}
-          disabled={!isDemoMode && profile.role !== 'admin'}
-          className="w-full px-2.5 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 text-slate-800 disabled:opacity-60"
-        >
-          <option value="admin">Admin (Full setup &amp; logs)</option>
-          <option value="hod">HOD / Reviewer</option>
-          <option value="faculty">Faculty</option>
-          <option value="exam_cell">Exam Cell (Approved only)</option>
-        </select>
-      </div>
-
-      {effectiveRole !== 'exam_cell' && (
-        <div>
-          <label className="block text-xs font-medium text-slate-500 mb-1">
-            Active department
-          </label>
-          <select
-            value={activeDeptCode}
-            onChange={(e) => handleSwitchDept(e.target.value)}
-            className="w-full px-2.5 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 text-slate-800"
-          >
-            {departments
-              .filter((d) => d.status === 'active')
-              .map((dept) => (
-                <option key={dept.code} value={dept.code}>
-                  {dept.code} — {dept.name}
-                </option>
-              ))}
-          </select>
-        </div>
-      )}
-    </div>
-  );
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Sidebar */}
@@ -1793,26 +1717,11 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          {(isDemoMode || profile.role === 'admin') && roleSwitcherControl}
-
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-900 truncate">
-                {profile.displayName}
-              </p>
-              <p className="text-xs text-slate-500 truncate">{profile.email}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              title="Logout"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Logout</span>
-            </button>
-          </div>
+        <div className="p-4 border-t border-slate-200">
+          <p className="text-xs font-semibold text-slate-900 truncate">
+            {profile.displayName}
+          </p>
+          <p className="text-xs text-slate-500 truncate mt-0.5">{profile.email}</p>
         </div>
       </aside>
 
@@ -1866,16 +1775,11 @@ export default function App() {
               })}
             </nav>
 
-            <div className="p-4 border-t border-slate-200 space-y-3">
-              {(isDemoMode || profile.role === 'admin') && roleSwitcherControl}
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign out</span>
-              </button>
+            <div className="p-4 border-t border-slate-200">
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {profile.displayName}
+              </p>
+              <p className="text-xs text-slate-500 truncate mt-0.5">{profile.email}</p>
             </div>
           </aside>
         </div>
@@ -1911,11 +1815,6 @@ export default function App() {
                 ? 'Exam Cell Print Desk'
                 : `${activeDept.name} (${activeDept.code}) + Common Languages (LN)`}
             </span>
-            {isDemoMode && (
-              <span className="text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded hidden sm:inline">
-                Demo mode
-              </span>
-            )}
             <button
               type="button"
               onClick={handleSignOut}
@@ -2032,6 +1931,10 @@ export default function App() {
               mode="reports"
               profile={profile}
               effectiveRole={effectiveRole}
+              activeDeptCode={activeDeptCode}
+              onSwitchDept={handleSwitchDept}
+              isDemoMode={isDemoMode}
+              onResetDemo={handleResetDemo}
               departments={departments}
               subjects={scopedSubjects}
               questions={scopedQuestions}
@@ -2051,6 +1954,10 @@ export default function App() {
               mode="roles_permissions"
               profile={profile}
               effectiveRole={effectiveRole}
+              activeDeptCode={activeDeptCode}
+              onSwitchDept={handleSwitchDept}
+              isDemoMode={isDemoMode}
+              onResetDemo={handleResetDemo}
               departments={departments}
               subjects={allSubjects}
               questions={allQuestions}

@@ -129,8 +129,8 @@ export const MODULE_META: Record<
     description: 'Bloom’s/CO coverage, usage stats, and duplicate audit',
   },
   roles_permissions: {
-    label: 'Roles & permissions',
-    description: 'Edit role permission matrix and staff department access',
+    label: 'Settings',
+    description: 'General settings, role permissions, staff access, and audit logs',
   },
 };
 
