@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  RotateCcw,
   Settings,
   Sliders,
   X,
@@ -41,9 +42,12 @@ import { PaperGeneratorStudio } from './components/PaperGeneratorStudio';
 import { PaperPatternsStudio } from './components/PaperPatternsStudio';
 import { QuestionBankStudio } from './components/QuestionBankStudio';
 import { ReviewAndPapers } from './components/ReviewAndPapers';
+import { ResetWorkspaceModal, type ResetMode } from './components/ResetWorkspaceModal';
 import {
   authenticateDemoCredentialDetailed,
   buildDefaultPatternForSubject,
+  clearDemoPapersOnly,
+  createBlankDemoState,
   DEMO_ACCOUNTS,
   DEPARTMENTS,
   loadDemoState,
@@ -128,6 +132,9 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resettingWorkspace, setResettingWorkspace] = useState(false);
+  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
 
   const [departments, setDepartments] = useState<Department[]>(DEPARTMENTS);
   const [permissionMatrix, setPermissionMatrix] = useState<PermissionMatrix>(
@@ -479,6 +486,162 @@ export default function App() {
     setActiveDeptCode('IT');
     localStorage.setItem(DEMO_DEPT_STORAGE_KEY, 'IT');
     commitDemoStore(fresh, profile);
+    setWorkspaceNotice('Default Hindustan College multi-department starter catalog restored.');
+  }
+
+  async function deleteCollectionDocs(collectionName: string) {
+    const snap = await getDocs(collection(db, collectionName));
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const d of docs.slice(i, i + 400)) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+    }
+  }
+
+  async function handleResetWorkspace(mode: ResetMode) {
+    if (!profile) return;
+    setResettingWorkspace(true);
+    try {
+      if (isDemoMode && demoStore) {
+        if (mode === 'scratch') {
+          const blank = createBlankDemoState(demoStore);
+          const resetLog: AuditLog = {
+            id: generateDocId('log'),
+            deptCode: activeDeptCode || 'IT',
+            entityType: 'subject',
+            entityId: 'workspace_scratch',
+            entityTitle: 'Workspace Reset (Start from Scratch)',
+            action: 'Reset to Blank Workspace',
+            remarks: 'Cleared all subjects, patterns, questions, and papers to start from scratch.',
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            actorRole: profile.role,
+          };
+          const nextBlank: DemoStoreState = { ...blank, auditLogs: [resetLog] };
+          saveDemoState(nextBlank);
+          commitDemoStore(nextBlank, { ...profile, assignedSubjectIds: [] });
+          setActiveTab('dashboard');
+          setWorkspaceNotice(
+            'Workspace cleared. You can now create your own departments, subjects, patterns, and questions from scratch.'
+          );
+        } else if (mode === 'papers_only') {
+          const cleared = clearDemoPapersOnly(demoStore);
+          const clearLog: AuditLog = {
+            id: generateDocId('log'),
+            deptCode: activeDeptCode || 'IT',
+            entityType: 'paper',
+            entityId: 'papers_reset',
+            entityTitle: 'Generated Papers Cleared',
+            action: 'Cleared All Papers',
+            remarks: 'Removed generated/approved papers and reset question usage counters.',
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            actorRole: profile.role,
+          };
+          const nextCleared: DemoStoreState = {
+            ...cleared,
+            auditLogs: [clearLog, ...cleared.auditLogs],
+          };
+          saveDemoState(nextCleared);
+          commitDemoStore(nextCleared, profile);
+          setWorkspaceNotice(
+            'All generated papers and question usage counts have been cleared. Subjects, patterns, and question bank items remain intact.'
+          );
+        } else {
+          handleResetDemo();
+          setActiveTab('dashboard');
+        }
+        setShowResetModal(false);
+        return;
+      }
+
+      // Live Firebase Firestore mode (Admin)
+      if (mode === 'scratch') {
+        await Promise.all([
+          deleteCollectionDocs('papers'),
+          deleteCollectionDocs('questions'),
+          deleteCollectionDocs('blueprints'),
+          deleteCollectionDocs('subjects'),
+          deleteCollectionDocs('notifications'),
+        ]);
+        for (const member of staffList) {
+          if (member.assignedSubjectIds.length > 0) {
+            await updateDoc(doc(db, 'users', member.uid), {
+              assignedSubjectIds: [],
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await appendAuditLog(
+          'subject',
+          'workspace_scratch',
+          'Workspace Reset (Start from Scratch)',
+          'Reset to Blank Workspace',
+          'Cleared all subjects, patterns, questions, and papers to start from scratch.'
+        );
+        setAllSubjects([]);
+        setAllQuestions([]);
+        setAllBlueprints([]);
+        setAllPapers([]);
+        setNotifications([]);
+        setStaffList((prev) => prev.map((s) => ({ ...s, assignedSubjectIds: [] })));
+        setActiveTab('dashboard');
+        setWorkspaceNotice(
+          'Workspace cleared. You can now add your own subjects, patterns, and questions from scratch.'
+        );
+      } else if (mode === 'papers_only') {
+        await deleteCollectionDocs('papers');
+        const qSnap = await getDocs(collection(db, 'questions'));
+        const qDocs = qSnap.docs;
+        for (let i = 0; i < qDocs.length; i += 400) {
+          const batch = writeBatch(db);
+          for (const qd of qDocs.slice(i, i + 400)) {
+            batch.update(qd.ref, {
+              usageCount: 0,
+              lastUsedAt: null,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+        await appendAuditLog(
+          'paper',
+          'papers_reset',
+          'Generated Papers Cleared',
+          'Cleared All Papers',
+          'Removed generated papers and reset question usage counters.'
+        );
+        await loadWorkspaceData(profile);
+        setWorkspaceNotice(
+          'Generated papers and question usage counts cleared. Your question bank and patterns remain intact.'
+        );
+      } else {
+        await Promise.all([
+          deleteCollectionDocs('papers'),
+          deleteCollectionDocs('questions'),
+          deleteCollectionDocs('blueprints'),
+          deleteCollectionDocs('subjects'),
+          deleteCollectionDocs('notifications'),
+        ]);
+        await seedHindustanItStarterData(profile);
+        await appendAuditLog(
+          'subject',
+          'starter_catalog',
+          'Hindustan Multi-Department Catalog',
+          'Restored Starter Data',
+          'Reset workspace to default Hindustan College starter catalog.'
+        );
+        await loadWorkspaceData(profile);
+        setActiveTab('dashboard');
+        setWorkspaceNotice('Default Hindustan College multi-department starter catalog restored.');
+      }
+      setShowResetModal(false);
+    } finally {
+      setResettingWorkspace(false);
+    }
   }
 
   function handleSwitchDept(nextDeptCode: string) {
@@ -2121,7 +2284,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 shrink-0">
               {loadingData && (
                 <span className="text-xs font-semibold text-blue-900">Syncing...</span>
               )}
@@ -2130,6 +2293,17 @@ export default function App() {
                   ? 'Exam Cell Print Desk'
                   : `${activeDept.name} (${activeDept.code}) + Common Languages (LN)`}
               </span>
+              {(isDemoMode || effectiveRole === 'admin') && (
+                <button
+                  type="button"
+                  onClick={() => setShowResetModal(true)}
+                  title="Reset workspace or start from scratch"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -2142,6 +2316,18 @@ export default function App() {
           </header>
 
           <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+            {workspaceNotice && (
+              <div className="mb-6 highlight-blue p-3.5 rounded-xl flex items-center justify-between gap-4 text-sm font-semibold">
+                <span>{workspaceNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceNotice(null)}
+                  className="text-xs font-bold text-blue-950 hover:underline shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentTab}
@@ -2171,6 +2357,11 @@ export default function App() {
                 setSettingsInitialTab('staff');
                 setActiveTab('roles_permissions');
               }}
+              onOpenResetModal={
+                isDemoMode || effectiveRole === 'admin'
+                  ? () => setShowResetModal(true)
+                  : undefined
+              }
             />
           )}
 
@@ -2292,6 +2483,11 @@ export default function App() {
               onSwitchDept={handleSwitchDept}
               isDemoMode={isDemoMode}
               onResetDemo={handleResetDemo}
+              onOpenResetModal={
+                isDemoMode || effectiveRole === 'admin'
+                  ? () => setShowResetModal(true)
+                  : undefined
+              }
               departments={departments}
               subjects={allSubjects}
               questions={allQuestions}
@@ -2312,6 +2508,19 @@ export default function App() {
             </AnimatePresence>
           </main>
         </div>
+
+        <ResetWorkspaceModal
+          open={showResetModal}
+          resetting={resettingWorkspace}
+          counts={{
+            subjects: allSubjects.length,
+            blueprints: allBlueprints.length,
+            questions: allQuestions.length,
+            papers: allPapers.length,
+          }}
+          onClose={() => setShowResetModal(false)}
+          onConfirmReset={handleResetWorkspace}
+        />
       </div>
     </MotionConfig>
   );

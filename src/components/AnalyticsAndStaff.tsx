@@ -43,6 +43,7 @@ interface AnalyticsAndStaffProps {
   onSwitchDept: (deptCode: string) => void;
   isDemoMode: boolean;
   onResetDemo: () => void;
+  onOpenResetModal?: () => void;
   departments: Department[];
   subjects: Subject[];
   questions: Question[];
@@ -103,6 +104,7 @@ export function AnalyticsAndStaff({
   onSwitchDept,
   isDemoMode,
   onResetDemo,
+  onOpenResetModal,
   departments,
   subjects,
   questions,
@@ -507,22 +509,36 @@ export function AnalyticsAndStaff({
                 </select>
               </div>
 
-              {isDemoMode && (
+              {(isDemoMode || isAdmin) && (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3 shadow-xs">
                   <h2 className="text-base font-extrabold text-slate-900">
-                    Catalog &amp; data reset
+                    Workspace &amp; catalog reset
                   </h2>
                   <p className="text-xs font-medium text-slate-600 leading-relaxed">
-                    Restore the seeded multi-department subjects, blueprints, and unique questions back to initial defaults.
+                    Start fresh from a clean blank workspace, clear generated papers only, or restore the seeded multi-department starter catalog.
                   </p>
-                  <button
-                    type="button"
-                    onClick={onResetDemo}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-xs"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Restore default catalog</span>
-                  </button>
+                  <div className="flex flex-wrap gap-2.5 pt-1">
+                    {onOpenResetModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenResetModal}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 shadow-xs"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset / Start from scratch</span>
+                      </button>
+                    )}
+                    {isDemoMode && (
+                      <button
+                        type="button"
+                        onClick={onResetDemo}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-xs"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Restore default catalog</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

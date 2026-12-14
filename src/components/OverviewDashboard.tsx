@@ -7,6 +7,7 @@ import {
   Database,
   FileCheck2,
   FilePlus2,
+  RotateCcw,
   Sparkles,
   UserPlus,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface OverviewDashboardProps {
   onMarkNotificationRead: (notifId: string) => Promise<void>;
   onNavigate: (tab: ModuleKey) => void;
   onOpenStaffSettings?: () => void;
+  onOpenResetModal?: () => void;
 }
 
 export function OverviewDashboard({
@@ -52,6 +54,7 @@ export function OverviewDashboard({
   onMarkNotificationRead,
   onNavigate,
   onOpenStaffSettings,
+  onOpenResetModal,
 }: OverviewDashboardProps) {
   const roleDef = ROLE_DEFINITIONS[effectiveRole];
 
@@ -99,8 +102,18 @@ export function OverviewDashboard({
           </p>
         </div>
 
-        {canGenerate ? (
-          <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenResetModal && (
+            <button
+              type="button"
+              onClick={onOpenResetModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset workspace</span>
+            </button>
+          )}
+          {canGenerate ? (
             <button
               type="button"
               onClick={() => onNavigate('generate_paper')}
@@ -109,9 +122,7 @@ export function OverviewDashboard({
               <FilePlus2 className="w-4 h-4" />
               <span>Generate paper</span>
             </button>
-          </div>
-        ) : canHistory ? (
-          <div className="flex items-center gap-3 shrink-0">
+          ) : canHistory ? (
             <button
               type="button"
               onClick={() => onNavigate('paper_history')}
@@ -120,32 +131,43 @@ export function OverviewDashboard({
               <FileCheck2 className="w-4 h-4" />
               <span>Open approved papers</span>
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       {subjects.length === 0 && (effectiveRole === 'admin' || effectiveRole === 'hod') && (
-        <div className="highlight-blue rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="highlight-blue rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <Database className="w-5 h-5 text-blue-900 shrink-0 mt-0.5" />
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Initialize Hindustan multi-department catalog
+              <h2 className="text-base font-extrabold text-slate-900">
+                Fresh blank workspace — ready to build from scratch
               </h2>
               <p className="text-sm font-medium text-slate-700 mt-0.5">
-                Load all 5 departments (IT, CS, CM, MA, LN), 16 validated subjects with syllabus codes, per-subject patterns, and starter approved questions.
+                Start creating your own departments, subjects, paper patterns, and question banks, or load the Hindustan College multi-department sample catalog anytime.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onSeedStarterData}
-            disabled={seeding}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-lg hover:bg-blue-900 whitespace-nowrap shrink-0 disabled:opacity-60"
-          >
-            <span>{seeding ? 'Loading catalog...' : 'Load multi-department starter data'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {canSetup && (
+              <button
+                type="button"
+                onClick={() => onNavigate('academic_setup')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-blue-900 rounded-lg hover:bg-blue-800 whitespace-nowrap shadow-sm"
+              >
+                <span>Add subjects from scratch</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSeedStarterData}
+              disabled={seeding}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap disabled:opacity-60"
+            >
+              <span>{seeding ? 'Loading catalog...' : 'Load sample catalog'}</span>
+            </button>
+          </div>
         </div>
       )}
 

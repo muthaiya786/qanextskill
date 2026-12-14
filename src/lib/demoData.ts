@@ -1549,3 +1549,59 @@ export function resetDemoState(): DemoStoreState {
   saveDemoState(initial);
   return initial;
 }
+
+export function createBlankDemoState(prev?: DemoStoreState | null): DemoStoreState {
+  const baseStaff =
+    prev?.staffList && prev.staffList.length > 0
+      ? prev.staffList.map((u) => ({ ...u, assignedSubjectIds: [] }))
+      : DEMO_ACCOUNTS.map((acc) => ({
+          uid: acc.uid,
+          displayName: acc.displayName,
+          email: acc.email,
+          role: acc.role,
+          designation: acc.designation,
+          departmentCode: acc.departmentCode,
+          department: acc.department,
+          assignedSubjectIds: [],
+          status: 'active' as const,
+        }));
+
+  const staffCredentials: Record<string, string> = prev?.staffCredentials
+    ? { ...prev.staffCredentials }
+    : {};
+  for (const acc of DEMO_ACCOUNTS) {
+    if (!staffCredentials[acc.uid]) {
+      staffCredentials[acc.uid] = acc.password;
+    }
+  }
+
+  const blank: DemoStoreState = {
+    departments: prev?.departments?.length ? prev.departments : DEPARTMENTS,
+    permissionMatrix: prev?.permissionMatrix || DEFAULT_PERMISSION_MATRIX,
+    staffList: baseStaff,
+    staffCredentials,
+    subjects: [],
+    questions: [],
+    blueprints: [],
+    papers: [],
+    auditLogs: [],
+    notifications: [],
+  };
+  saveDemoState(blank);
+  return blank;
+}
+
+export function clearDemoPapersOnly(prev: DemoStoreState): DemoStoreState {
+  const next: DemoStoreState = {
+    ...prev,
+    questions: prev.questions.map((q) => ({
+      ...q,
+      usageCount: 0,
+      lastUsedAt: undefined,
+    })),
+    papers: [],
+  };
+  saveDemoState(next);
+  return next;
+}
+
